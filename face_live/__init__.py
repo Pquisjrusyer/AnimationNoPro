@@ -21,6 +21,11 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 from mathutils import Euler, Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
+# Blender keeps the parts of a switched-off add-on in memory: a version installed then would run with old parts.
+for part in [name for name in sys.modules if name.startswith(__name__ + ".")]:
+    del sys.modules[part]
+    globals().pop(part.rpartition(".")[2], None)
+
 from . import body, bones, iphone, live, mcp_server, phone, qr, remote, rig, shapes, update
 
 

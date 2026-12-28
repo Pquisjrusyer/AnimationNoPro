@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "face_live"
-version = "0.9.0"
+version = "0.9.1"
 name = "Face Live"
 tagline = "Face, arm and hand mocap from video, webcam, Android, iPhone"
 maintainer = "Face Live"

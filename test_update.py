@@ -92,5 +92,12 @@ assert new is not old and new.update.VERSION == "1.10.0" and not new.State.newer
 assert abs(bpy.context.scene.face_live.gain - 1.7) < 1e-6, "settings stay"
 assert "bl_ext.face_test.face_live" in bpy.context.preferences.addons and bpy.ops.face_live.live() == {"FINISHED"}
 bpy.ops.face_live.live()
+# Installed from disk while it is switched off: Blender still has the parts of the old version in memory.
+part = new.live
+bpy.ops.preferences.addon_disable(module="bl_ext.face_test.face_live")
+bpy.ops.extensions.package_install_files(filepath=str(pack("1.11.0")), repo="face_test", enable_on_install=True)
+bpy.ops.preferences.addon_enable(module="bl_ext.face_test.face_live")
+assert addon().update.VERSION == "1.11.0" and addon().live is not part and bpy.ops.face_live.live() == {"FINISHED"}
+bpy.ops.face_live.live()
 server.shutdown()
 print("FACE_LIVE_UPDATE_OK")
