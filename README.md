@@ -4,6 +4,7 @@ Motion capture of face, head, shoulders, arms, hands and fingers for Blender 4.5
 
 ## Install, update, uninstall
 - **Install:** download the `face_live` zip of the [latest release](https://github.com/Pquisjrusyer/BlenderAddon-Facemocap/releases/latest), then Preferences > Get Extensions > Install from Disk. The **Face Live** panel is in the 3D View sidebar (N key).
+- **Android app:** download [face_live.apk](https://github.com/Pquisjrusyer/BlenderAddon-Facemocap/releases/latest/download/face_live.apk) on the phone, open it and allow the installation. Or get it from Blender by QR code, see below.
 - **Update:** when a newer version is on GitHub, an **Update** button appears at the top of the panel. **Check for Updates** is at the bottom. Both need Preferences > System > Network > Allow Online Access. Live stops, the scene and its takes stay. The add-on looks once when Blender starts. The phone app has its own button, see below.
 - **Uninstall:** Preferences > Get Extensions > Installed > Face Live > arrow on the right > Uninstall. The Add-ons tab only switches extensions on and off.
 
@@ -40,7 +41,7 @@ Stand back until shoulders and hands are in the picture. One camera cannot measu
 ## Android app
 Phone and computer must be in the same Wi-Fi network.
 1. In Blender press **Android App (Wi-Fi)**. A QR code appears in the panel. When Windows asks, allow Blender on private networks.
-2. First time: scan the code with the phone's camera. The page that opens has the app and a button to connect.
+2. First time: scan the code with the phone's camera. The page that opens has the app and a button to connect. With the app already installed from the release, go on with 3.
 3. After that: open the app, press **Scan QR code**. The phone is remembered, so the next time the app connects by itself as soon as **Android App (Wi-Fi)** is pressed.
 
 The camera does not work? Type the address and the code below the QR code. With a USB cable and USB debugging, **Android App (USB)** installs the app, opens it and connects it (needs `adb`).
@@ -77,10 +78,10 @@ blender --command extension build --source-dir face_live
 1. Raise `version` in `face_live/blender_manifest.toml`. The add-on compares it with the latest release.
 2. When something of the app changed, run `android/build.py` (see above). Each build gets the next number, written to `face_live/face_live.json`.
 3. Run the tests and build the zip.
-4. Commit, push to `main` and publish the zip. The tag is `v` and the version:
+4. Commit, push to `main` and publish the zip and the app. The tag is `v` and the version. Add the app also when it did not change: the download link above always leads to the latest release.
 ```
 git push
-gh release create v0.9.0 face_live-0.9.0.zip --generate-notes
+gh release create vX.Y.Z face_live-X.Y.Z.zip "face_live/face_live.apk#Face Live app for Android (face_live.apk)" --generate-notes
 ```
 Phones are offered the app as soon as `face_live/face_live.apk` and `face_live/face_live.json` are on `main`, or when they connect to a Blender with the new add-on. Blender offers the add-on as soon as the release is there. The project must be public for both.
 
