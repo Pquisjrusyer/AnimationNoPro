@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Face Live</title>
+<style>
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: #161616; color: #eee; font: 16px system-ui, sans-serif; }
+  main { flex: 1; min-height: 0; position: relative; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; touch-action: none; cursor: crosshair; }
+  p { margin: 10px 16px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; }
+  button { flex: 1 1 120px; min-height: 48px; border: 0; border-radius: 8px; background: #3a3a3a; color: #fff; font: inherit; }
+  button:disabled { opacity: .45; }
+  #rec.on { background: #c62828; }
+  #seek { flex: 1 1 100%; }
+  #lessons { position: absolute; inset: auto 12px 12px; max-height: calc(100% - 24px); max-width: 900px; margin: auto; box-sizing: border-box; padding: 14px; border-radius: 14px; background: #222e; }
+  [hidden] { display: none !important; }
+</style>
+<main><canvas id="view" width="640" height="360"></canvas><div id="lessons" hidden></div></main>
+<p id="status" role="status">Choose a picture source. With several people, drag a box around the face to capture.</p>
+<nav>
+  <button id="camera">Camera</button>
+  <button id="file">Video file</button>
+  <button id="window">RGB MoCap window</button>
+</nav>
+<nav>
+  <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Position in the video" hidden>
+  <button id="neutral" disabled>Set neutral</button>
+  <button id="rec" disabled>Record</button>
+  <button id="play" hidden>Play last take</button>
+  <button id="process" hidden>Process whole video</button>
+</nav>
+<nav>
+  <button id="body" disabled title="Stand back until shoulders and hands are in the picture">Body and hands: off</button>
+  <button id="teach" disabled title="Captures cheeks, nose, jaw, tongue and brows much better">Teach your face</button>
+</nav>
+<input id="picker" type="file" accept="video/*" hidden>
+<video id="video" playsinline muted hidden></video>
+<script type="module">
+import { Tracker } from "./tracker.js";
+import { lessonSheet } from "./lessons.js";
+const $ = id => document.getElementById(id);
+const video = $("video"), view = $("view"), tracker = new Tracker(video, view);
+const say = text => { if ($("status").textContent !== text) $("status").textContent = text; };
+let busy = false, working = false, fileMode = false, stop = false;
+let lastTime = -1, sent = 0, sentTotal = 0, fps = 0;
+
+async function post(data) {
+  const response = await fetch(location.pathname, { method: "POST", body: JSON.stringify(data) });
+  if (!response.ok) throw new Error("Blender answered with error " + response.status);
+  const { rec, play, take } = await response.json();
+  $("play").hidden = !take || rec;
+  $("play").textContent = play ? "Back to live" : "Play last take";
+  $("rec").classList.toggle("on", rec);
+  $("rec").textContent = rec ? "Stop recording" : "Record";
+}
+
+let lastTick = performance.now();
+function tick() {
+  if (!tracker.landmarker || busy || working || video.readyState < 2 || (video.currentTime === lastTime && !stop)) return;
+  lastTime = video.currentTime; stop = false;
+  const now = performance.now(), frame = tracker.detect(now - lastTick);
+  lastTick = now;
+  if (!frame) {
+    if (fileMode) stop = true;  // keep sweeping this still picture
+    return say("Looking for a face... Drag a box around it to find it faster.");
+  }
+  busy = true;  // one request at a time: a slow link drops frames instead of adding delay
+  post(frame)
+    .then(() => { sent++; sentTotal++; say(fileMode ? "Preview. Move to a relaxed face, press Set neutral, then Process whole video." : `Sending: ${fps} frames per second`); })
+    .catch(() => say("Lost the connection to Blender. Start Live again and reopen this page."))
+    .finally(() => { busy = false; });
+}
+// A worker timer keeps running while this window is behind Blender; page timers are slowed down.
+new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 15)"]))).onmessage = tick;
+setInterval(() => { fps = sent; sent = 0; }, 1000);
+
+let opened = false, failure = "";
+const buttons = ["camera", "file", "window"];
+async function open(getSource, isFile) {
+  buttons.forEach(id => { $(id).disabled = true; });
+  opened = false;
+  try {
+    const source = await getSource();
+    video.srcObject?.getTracks().forEach(t => t.stop());
+    if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
+    video.removeAttribute("src"); video.srcObject = null;
+    lessons.stop(); tracker.reset(); tracker.open(isFile); lastTime = -1; fileMode = isFile;
+    const ready = new Promise((resolve, reject) => {
+      video.onloadeddata = resolve;
+      video.onerror = () => reject(new Error("The browser cannot read this video. Convert it to MP4 H.264."));
+    });
+    if (isFile) { video.src = typeof source === "string" ? source : URL.createObjectURL(source); video.load(); }
+    else { video.srcObject = source; video.play(); }
+    await ready;
+    // Until the first seek some browsers draw a black frame.
+    if (isFile) await new Promise(resolve => { video.onseeked = resolve; video.currentTime = .001; });
+    $("seek").hidden = $("process").hidden = !isFile;
+    $("rec").hidden = isFile;
+    if (isFile) { $("seek").max = video.duration; $("seek").value = 0; }
+    tracker.draw();
+    await tracker.load(say);
+    navigator.wakeLock?.request("screen").catch(() => {});
+    for (const id of ["neutral", "rec", "teach", "body"]) $(id).disabled = false;
+    stop = true;
+    opened = true;
+    lessons.show();
+  } catch (error) {
+    failure = error.message;
+    say(error.name === "NotAllowedError" ? "Permission was not given." : "Error: " + error.message);
+  }
+  buttons.forEach(id => { $(id).disabled = false; });
+}
+
+let job = null;  // video handed over by Blender
+const report = (state, message) => job && post({ state, message }).catch(() => {});
+
+async function processVideo() {
+  const controls = [...document.querySelectorAll("button, #seek")];
+  working = true;
+  controls.forEach(c => { c.disabled = true; });
+  try {
+    const { fps: rate } = await (await fetch(location.pathname + "config")).json();
+    const { found, total } = await tracker.process(rate, post, (i, total, found) => {
+      if (i % 5 === 1) say(`Processing ${i}/${total} frames, face found in ${found}...`);
+      if (i % 24 === 1) report("running", `${i}/${total} frames, face found in ${found}`);
+    });
+    say(`Done: face found in ${found}/${total} frames. The result is in Blender.`);
+    report("done", `Face found in ${found} of ${total} frames`);
+  } catch (error) {
+    say("Error: " + error.message);
+    report("error", error.message);
+  }
+  controls.forEach(c => { c.disabled = false; });
+  lastTime = video.currentTime;  // keep the result message on screen
+  working = false;
+}
+
+const until = async (test, seconds) => {
+  for (const end = performance.now() + seconds * 1000; performance.now() < end; ) {
+    if (test()) return true;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  return false;
+};
+
+async function runJob(next) {
+  job = next;
+  report("running", "Loading the video");
+  await open(async () => location.pathname + "video/" + next.id, true);
+  if (!opened) return report("error", "The browser could not open the video: " + failure);
+  if (next.body !== tracker.body) await useBody(next.body);
+  if (next.region) {
+    const [x, y, size] = next.region;
+    tracker.setBox({ x: x * video.videoWidth, y: y * video.videoHeight, size: size * video.videoWidth });
+  }
+  if (next.neutral != null) {
+    working = true;  // hold the preview until the picture has moved
+    await tracker.seek(next.neutral);
+    const before = sentTotal;
+    lastTime = -1; working = false;
+    if (!await until(() => sentTotal > before, 40)) return report("error", "No face found at the neutral time");
+    await new Promise(r => setTimeout(r, 150));  // let Blender apply that frame first
+    await post({ cmd: "neutral" });
+  }
+  await processVideo();
+}
+
+let known = null, polling = false;
+setInterval(async () => {
+  if (polling) return;
+  polling = true;
+  try {
+    const { job: next } = await (await fetch(location.pathname + "config")).json();
+    if (next && next.id !== known && !working) { known = next.id; await runJob(next); job = null; }
+  } catch { /* Blender is closed or Live is off */ }
+  polling = false;
+}, 1000);
+setInterval(() => { if (polling) fetch(location.pathname + "config").catch(() => {}); }, 2000);  // stay known as open during a job
+
+const toVideo = event => {
+  const r = view.getBoundingClientRect(), s = Math.min(r.width / view.width, r.height / view.height);
+  const k = video.videoWidth / view.width;
+  return [(event.clientX - r.left - (r.width - view.width * s) / 2) / s * k, (event.clientY - r.top - (r.height - view.height * s) / 2) / s * k];
+};
+let from;
+view.onpointerdown = e => { if (video.videoWidth && !working) { from = toVideo(e); view.setPointerCapture(e.pointerId); } };
+view.onpointermove = e => {
+  if (!from) return;
+  const [x, y] = toVideo(e);
+  tracker.drag = { x: (x + from[0]) / 2, y: (y + from[1]) / 2, size: Math.max(Math.abs(x - from[0]), Math.abs(y - from[1])) };
+  tracker.draw();
+};
+view.onpointerup = () => {
+  if (from) { tracker.setBox(tracker.drag?.size > 20 ? tracker.drag : null); stop = true; }  // a plain click clears the region
+  from = tracker.drag = null;
+};
+
+$("camera").onclick = () => open(() => navigator.mediaDevices.getUserMedia({
+  video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
+}), false);
+$("window").hidden = !navigator.mediaDevices?.getDisplayMedia;
+$("window").onclick = () => open(() => navigator.mediaDevices.getDisplayMedia({
+  video: { displaySurface: "window", frameRate: { ideal: 30 } }, audio: false,
+}), false);
+$("file").onclick = () => $("picker").click();
+$("picker").onchange = () => { const f = $("picker").files[0]; if (f) open(async () => f, true); $("picker").value = ""; };
+$("seek").oninput = () => { video.currentTime = +$("seek").value; };
+$("process").onclick = processVideo;
+$("neutral").onclick = () => tracker.learner.settle().then(() => post({ cmd: "neutral" })).then(() => say("Neutral pose set.")).catch(e => say(e.message));
+const lessons = lessonSheet($("lessons"), tracker, () => { $("lessons").hidden = true; });
+$("teach").onclick = () => { lessons.show(); $("lessons").hidden = false; };
+$("play").onclick = () => post({ cmd: "play" }).catch(error => say(error.message));
+async function useBody(on) {
+  $("body").disabled = true;
+  try { await tracker.setBody(on, say); say(""); } catch (error) { say(error.message); }
+  $("body").textContent = `Body and hands: ${tracker.body ? "on" : "off"}`;
+  $("body").disabled = false; stop = true;
+}
+$("body").onclick = () => useBody(!tracker.body);
+$("rec").onclick = () => post({ cmd: "record" }).catch(e => say(e.message));
+</script>
+</html>

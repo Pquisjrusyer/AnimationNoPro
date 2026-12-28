@@ -1,0 +1,6 @@
+__pycache__/
+*.zip
+# Google's tools may not be passed on.
+android-sdk/
+# Whoever has this key can sign updates that phones accept. Keep a copy in a safe place, never in public.
+android/debug.keystore

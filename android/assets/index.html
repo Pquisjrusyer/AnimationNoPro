@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Face Live</title>
+<style>
+  :root { --back: #14161a; --card: #1f232a; --line: #343a44; --text: #f2f4f7; --dim: #a9b1bd; --blue: #2f7df6; --red: #e5484d; --green: #3dd68c; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--back); color: var(--text); font: 16px/1.4 system-ui, sans-serif; user-select: none; }
+  body { display: flex; flex-direction: column; }
+  [hidden] { display: none !important; }
+  button, input, label.button { font: inherit; color: inherit; }
+  button, label.button { border: 0; border-radius: 14px; min-height: 52px; padding: 0 18px; background: var(--card); display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer; }
+  button:active { opacity: .7; }
+  button:disabled { opacity: .4; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+  svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .main { background: var(--blue); font-weight: 600; width: 100%; }
+  main { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+  #view.mirror { transform: scaleX(-1); }
+  body.file #view { object-fit: contain; }
+  #top { position: absolute; inset: 12px 12px auto; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  #top button { background: #000a; min-height: 44px; }
+  #pill { min-width: 0; font-size: 15px; }
+  #pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pill i { width: 10px; height: 10px; border-radius: 50%; background: var(--red); flex: none; }
+  #pill.on i { background: var(--green); }
+  #flip { width: 44px; padding: 0; border-radius: 50%; flex: none; }
+  #timer { position: absolute; top: 68px; left: 50%; transform: translateX(-50%); background: var(--red); border-radius: 20px; padding: 4px 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #meters { position: absolute; left: 12px; bottom: 60px; width: min(44vw, 200px); background: #0009; border-radius: 12px; padding: 8px 10px; font-size: 12px; display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; align-items: center; }
+  #meters b { height: 6px; border-radius: 3px; background: linear-gradient(var(--blue), var(--blue)) no-repeat #fff3; background-size: 0 100%; }
+  #note { position: absolute; inset: auto 12px 12px; text-align: center; pointer-events: none; }
+  #note span { display: inline-block; background: #000b; border-radius: 10px; padding: 6px 12px; font-size: 14px; }
+  #count { position: absolute; inset: 0; display: grid; place-items: center; font-size: 160px; font-weight: 700; text-shadow: 0 4px 24px #000; pointer-events: none; }
+  #frame { position: absolute; inset: 0; display: grid; place-items: center; }
+  #frame div { width: min(64vw, 64vh); aspect-ratio: 1; border: 4px solid #fff; border-radius: 24px; box-shadow: 0 0 0 100vmax #0008; }
+  #frame button { position: absolute; bottom: 60px; }
+  .row { display: flex; gap: 12px; align-items: center; padding: 12px 16px; justify-content: space-around; }
+  .row > * { flex: 1; }
+  .small.on { color: var(--green); }
+  #replay { position: absolute; top: 68px; left: 12px; background: #000a; min-height: 44px; }
+  #replay.on { background: var(--blue); }
+  .small { flex-direction: column; gap: 2px; font-size: 13px; min-height: 60px; background: none; padding: 0; }
+  #rec { flex: none; width: 76px; height: 76px; border-radius: 50%; background: none; border: 4px solid #fff; padding: 0; }
+  #rec::after { content: ""; width: 56px; height: 56px; border-radius: 50%; background: var(--red); transition: .15s; }
+  #rec.on::after { width: 28px; height: 28px; border-radius: 6px; }
+  #file { padding: 12px 16px; display: grid; gap: 10px; }
+  #file .row { padding: 0; } #player { display: grid; gap: 10px; }
+  input[type=range] { width: 100%; height: 32px; accent-color: var(--blue); }
+  progress { width: 100%; height: 8px; accent-color: var(--blue); }
+  nav { display: flex; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  nav button { flex: 1; border-radius: 0; background: none; color: var(--dim); flex-direction: column; gap: 2px; font-size: 13px; min-height: 60px; }
+  nav button.on { color: var(--text); }
+  nav button.on svg { stroke: var(--blue); }
+  .page { position: fixed; inset: 0; background: var(--back); overflow-y: auto; padding: 24px 20px; z-index: 2; }
+  .page > div { max-width: 460px; margin: auto; display: grid; gap: 14px; }
+  #settings { bottom: 61px; }
+  #update { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px; background: var(--card); position: relative; z-index: 3; }
+  #update span { flex: 1; } #update button { width: auto; min-height: 44px; } #later { background: none; }
+  #version small { display: block; color: var(--dim); }
+  body:has(#update:not([hidden])) .page { padding-top: 84px; } body:has(#rec.on) #update { display: none; }
+  h1 { font-size: 26px; margin: 4px 0; } h2 { font-size: 15px; margin: 12px 0 0; color: var(--dim); font-weight: 600; }
+  p { margin: 0; color: var(--dim); }
+  p strong { color: var(--text); }
+  .item { background: var(--card); border-radius: 14px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 56px; }
+  .item span small { display: block; color: var(--dim); }
+  .found { width: 100%; justify-content: space-between; text-align: left; }
+  .found small { color: var(--dim); }
+  input[type=text] { width: 100%; min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); padding: 0 16px; user-select: text; }
+  #code { font-size: 24px; letter-spacing: 6px; text-align: center; }
+  input[type=checkbox] { appearance: none; width: 50px; height: 30px; border-radius: 15px; background: var(--line); position: relative; transition: .15s; flex: none; margin: 0; }
+  input[type=checkbox]::after { content: ""; position: absolute; inset: 3px auto auto 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: .15s; }
+  input[type=checkbox]:checked { background: var(--blue); }
+  input[type=checkbox]:checked::after { left: 23px; }
+  .choice { display: flex; background: var(--line); border-radius: 10px; padding: 3px; }
+  .choice button { min-height: 36px; padding: 0 14px; border-radius: 8px; background: none; }
+  .choice button.on { background: var(--blue); }
+  .error { color: #ff9592; }
+  #lessons { position: absolute; inset: auto 12px 12px; max-height: calc(100% - 24px); background: var(--card); border-radius: 18px; padding: 16px; z-index: 1; }
+  #lessons button:not(.main) { background: var(--line); } main:has(#lessons:not([hidden])) #meters { display: none; }
+  @media (orientation: landscape) and (max-height: 500px) {
+    nav button { flex-direction: row; min-height: 44px; } #settings { bottom: 45px; }
+    #live { position: absolute; right: 0; top: 0; bottom: 45px; flex-direction: column; background: #0006; z-index: 1; }
+    #live > * { flex: none; } #meters { bottom: 12px; } #flip { margin-right: 100px; } #lessons { right: 120px; }
+  }
+</style>
+
+<div id="update" hidden><span role="status"></span><button class="main renew">Update</button><button id="later" aria-label="Later"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+<main>
+  <canvas id="view" width="480" height="640"></canvas>
+  <div id="top">
+    <button id="pill"><i></i><span>Not connected</span></button>
+    <button id="flip" aria-label="Switch camera"><svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 0 1 14-3l2 2M20 4v4h-4M20 15a8 8 0 0 1-14 3l-2-2M4 20v-4h4"/></svg></button>
+  </div>
+  <button id="replay" hidden></button>
+  <div id="timer" hidden>00:00</div>
+  <div id="meters" aria-hidden="true"></div>
+  <div id="note" role="status"><span hidden></span></div>
+  <div id="count" hidden></div>
+  <div id="frame" hidden><div></div><button id="unscan">Cancel</button></div>
+  <div id="lessons" hidden></div>
+</main>
+
+<div id="live" class="row">
+  <button id="neutral" class="small"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 15h7M9 9.5v.01M15 9.5v.01"/></svg>Neutral</button>
+  <button id="teach" class="small"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14c2 2.5 6 2.5 8 0M9 9v.01M15 9v.01"/></svg>Teach</button>
+  <button id="rec" aria-label="Record"></button>
+  <button id="body" class="small" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M4 8l4 3h8l4-3M8 11v5h8v-5M9 16v5M15 16v5"/></svg>Body</button>
+  <button id="voice" class="small" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Voice</button>
+</div>
+<div id="file" hidden>
+  <label class="button" for="picker" id="pick"><svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg>Choose a video</label>
+  <div id="player" hidden>
+    <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Position in the video">
+    <progress id="done" max="1" value="0" hidden></progress>
+    <div class="row"><button id="still">Set neutral here</button><button id="teachfile">Teach this face</button></div>
+    <button id="process" class="main">Process video</button>
+  </div>
+</div>
+<nav>
+  <button data-tab="live" class="on"><svg viewBox="0 0 24 24"><path d="M3 7h12v10H3zM15 11l6-3v8l-6-3"/></svg>Live</button>
+  <button data-tab="file"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM10 9l5 3-5 3z"/></svg>Video</button>
+  <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Settings</button>
+</nav>
+
+<section id="settings" class="page" hidden><div>
+  <h1>Settings</h1>
+  <h2>Computer</h2>
+  <div class="item"><span id="computer">Not connected</span><button id="change" style="background:var(--line);min-height:40px">Connect</button></div>
+  <h2>Recording</h2>
+  <div class="item"><span>Countdown</span><div class="choice" id="wait"><button data-wait="0">Off</button><button data-wait="3">3 s</button><button data-wait="5">5 s</button></div></div>
+  <h2>On screen</h2>
+  <label class="item"><span>Face points</span><input type="checkbox" id="mesh"></label>
+  <label class="item"><span>Expression meters</span><input type="checkbox" id="bars"></label>
+  <h2>App</h2>
+  <div class="item"><span id="version"></span><button class="main renew" style="width:auto;min-height:40px">Update</button></div>
+  <p>Only numbers about your face and arms are sent to Blender, never the picture. With Voice on, the sound of a recording is sent too.</p>
+</div></section>
+
+<section id="connect" class="page"><div>
+  <h1>Connect to Blender</h1>
+  <p>On the computer, open the <strong>Face Live</strong> panel in Blender and press <strong>Android App (Wi-Fi)</strong>. The phone must be on the same Wi-Fi.</p>
+  <button id="scan" class="main"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 8h3v3H8zM13 13h3v3h-3z"/></svg>Scan QR code</button>
+  <p id="problem" class="error" role="alert" hidden></p>
+  <div id="ask" class="item" hidden><span></span><button id="yes" class="main" style="width:auto">Connect</button></div>
+  <h2>Computers on this Wi-Fi</h2>
+  <div id="list"><p>Searching...</p></div>
+  <form id="typed" hidden style="display:grid;gap:10px">
+    <input type="text" id="address" placeholder="Address shown in Blender" aria-label="Address" autocomplete="off" inputmode="url">
+    <input type="text" id="code" placeholder="000000" aria-label="Code, 6 digits" autocomplete="off" inputmode="numeric" maxlength="7">
+    <button class="main">Connect</button>
+  </form>
+  <button id="type">Type the address and code</button>
+  <button id="skip" style="background:none;color:var(--dim)">Look around without Blender</button>
+</div></section>
+
+<input id="picker" type="file" accept="video/*" hidden>
+<video id="video" playsinline muted hidden></video>
+<script type="module">
+import { Tracker, stored } from "./tracker.js";
+import { lessonSheet } from "./lessons.js";
+const $ = id => document.getElementById(id);
+const video = $("video"), view = $("view"), tracker = new Tracker(video, view, { inset: false });
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
+// --- what is remembered on the phone
+const saved = { link: null, wait: 3, mesh: true, bars: true, body: false, voice: false, ...JSON.parse(localStorage.faceLive || "{}") };
+const save = () => { localStorage.faceLive = JSON.stringify(saved); };
+
+let noteTimer;
+function note(text, seconds = 0) {
+  const span = $("note").firstElementChild;
+  clearTimeout(noteTimer);
+  span.textContent = text; span.hidden = !text;
+  if (seconds) noteTimer = setTimeout(() => { span.hidden = true; }, seconds * 1000);
+}
+
+// --- way to Blender, through the app
+const waiting = new Map();
+let calls = 0;
+window.fromNative = (id, values) => { waiting.get(id)?.(values); waiting.delete(id); };
+const native = (name, ...args) => new Promise(resolve => { waiting.set(++calls, resolve); Native[name](calls, ...args); });
+async function post(address, path, data) {
+  const [status, text] = await native("post", address, path, JSON.stringify(data));
+  try { return [status, JSON.parse(text)]; } catch { return [status, {}]; }
+}
+
+// --- a newer app: Blender carries one, and so does the project on GitHub
+const own = await (await fetch("face_live.json")).json();
+let newer = null, later = false, updating = false;
+function showUpdate(text) {
+  $("update").hidden = !newer || later;
+  $("update").firstElementChild.textContent = text ?? `Version ${newer?.name} is ready`;
+  $("version").replaceChildren("Version " + own.name, Object.assign(document.createElement("small"), { textContent: text ?? (newer ? `Version ${newer.name} is ready` : "") }));
+  document.querySelectorAll(".renew").forEach(b => { b.hidden = !newer; b.disabled = updating; });
+}
+function offer({ code, name }, url) {
+  if (updating || !(code > (newer?.code ?? own.code) || code === newer?.code && url !== newer.url)) return;
+  newer = { code, name: String(name), url }; showUpdate();
+}
+async function askGitHub() {
+  if (!own.repo) return;
+  const files = `https://raw.githubusercontent.com/${own.repo}/HEAD/face_live/face_live.`;
+  try { offer(await (await fetch(files + "json", { cache: "no-store" })).json(), files + "apk"); } catch { /* no internet */ }
+}
+document.querySelectorAll(".renew").forEach(b => { b.onclick = async () => {
+  updating = true; showUpdate("Downloading...");
+  const [problem] = await native("update", newer.url);
+  updating = false; showUpdate(problem || undefined);
+}; });
+$("later").onclick = () => { later = true; showUpdate(); };
+showUpdate();
+askGitHub();
+
+let online = false, recording = false, playing = false, take = "", since = 0, rate = 24, told = "", lastPost = 0, lostAt = 0;
+async function send(data) {
+  const { link } = saved;
+  if (!link) throw new Error("Connect to Blender first.");
+  lastPost = performance.now();
+  const [status, answer] = await post(link.address, link.key, data);
+  if (link !== saved.link) return;
+  if (status === 403) { saved.link = null; save(); setOnline(false); connect("Blender does not know this phone any more. Scan the QR code again."); }
+  if (status === 200) {
+    rate = answer.fps;
+    if (answer.app) offer(answer.app, `http://${link.address}/face_live.apk`);
+    if (answer.rec !== recording) { recording = answer.rec; since = performance.now(); showRecording(); }
+    if (answer.play !== playing || answer.take !== take) { playing = answer.play; take = answer.take; showReplay(); }
+    const text = answer.face ? answer.message : "Choose the face mesh in Blender";
+    if (text !== told) { told = text; if (!/^(Receiving|Live$|Playing)/.test(text)) note("Blender: " + text, 5); }
+  }
+  if (status) setOnline(status === 200); else { setOnline(false); throw new Error("Lost the connection to Blender."); }
+  if (status !== 200) throw new Error("Blender answered with error " + status);
+}
+
+function setOnline(now) {
+  if (online && !now) lostAt = performance.now();
+  online = now;
+  $("pill").classList.toggle("on", now);
+  $("computer").innerHTML = "";
+  $("computer").append(saved.link ? saved.link.name : "Not connected");
+  if (saved.link) $("computer").append(Object.assign(document.createElement("small"), { textContent: now ? saved.link.address : "Looking for it..." }));
+  $("change").textContent = saved.link ? "Disconnect" : "Connect";
+}
+
+// Stay in touch while no face is seen, and find Blender again when the computer got a new address.
+let checking = false;
+setInterval(async () => {
+  if (checking || !saved.link || performance.now() - lastPost < 900) return;
+  checking = true;
+  try { await send({ hello: 1 }); } catch {
+    if (saved.link && performance.now() - lostAt > 4000) {
+      for (const { name, address } of await find()) if (name === saved.link?.name) saved.link = { ...saved.link, address };
+      save(); lostAt = performance.now();
+    }
+  }
+  checking = false;
+}, 500);
+
+// --- connect
+const LINK = /^(?:http:\/\/)?([\d.]+:\d+)\/?#(\d{6})((?:,[\d.]+)*)$/;
+async function find() {
+  const [lines] = await native("find"), found = new Map();
+  for (const line of lines) try {
+    const cut = line.indexOf("|"), { face_live, name, port } = JSON.parse(line.slice(cut + 1));
+    if (face_live === 1) found.set(String(name), { name: String(name), address: `${line.slice(0, cut)}:${+port}` });
+  } catch { /* not Blender */ }
+  return [...found.values()];
+}
+
+async function pair(text) {
+  const [, first, code, others] = text.match(LINK) ?? [];
+  if (!first) throw new Error("This is not the QR code from the Face Live panel.");
+  const port = first.split(":")[1];
+  problem("");
+  for (const address of [first, ...others.split(",").filter(Boolean).map(a => `${a}:${port}`)]) {
+    const [status, answer] = await post(address, "pair", { code });
+    if (status === 200) {
+      saved.link = { address, key: answer.key, name: answer.name }; save();
+      setOnline(true); note("Connected to " + answer.name, 4);
+      $("connect").hidden = true;
+      return tab("live");
+    }
+    if (status) throw new Error("The code is wrong or too old. Use the one Blender shows now. After five wrong codes, wait a minute.");
+  }
+  throw new Error("The computer did not answer. Is the phone on the same Wi-Fi? Does Windows Firewall allow Blender on private networks?");
+}
+
+function problem(text) { $("problem").textContent = text; $("problem").hidden = !text; }
+let connecting = false;
+async function connect(message = "") {
+  problem(message);
+  $("ask").hidden = true; $("connect").hidden = false;
+  if (connecting) return;
+  for (connecting = true; !$("connect").hidden && !scanning; await pause(2500)) {
+    const found = await find();
+    $("list").replaceChildren(...found.map(({ name, address }) => {
+      const button = Object.assign(document.createElement("button"), { className: "found" });
+      button.append(name, Object.assign(document.createElement("small"), { textContent: address }));
+      button.onclick = () => { typing(true); $("address").value = address; $("code").focus(); };
+      return button;
+    }));
+    if (!found.length) $("list").innerHTML = "<p>None found yet. Scanning the QR code also works then.</p>";
+  }
+  connecting = false;
+}
+const typing = on => { $("typed").hidden = !on; $("typed").style.display = on ? "grid" : "none"; $("type").hidden = on; };
+typing(false);
+$("type").onclick = () => typing(true);
+$("typed").onsubmit = async event => {
+  event.preventDefault();
+  const button = $("typed").lastElementChild, address = $("address").value.trim();
+  button.disabled = true;
+  try { await pair(`${address.includes(":") ? address : address + ":8766"}#${$("code").value.replace(/\D/g, "")}`); }
+  catch (error) { problem(error.message.startsWith("This is not") ? "Enter the address and the six digits shown in Blender." : error.message); }
+  button.disabled = false;
+};
+$("skip").onclick = () => { $("connect").hidden = true; tab("live"); };
+$("pill").onclick = () => saved.link ? tab("settings") : connect();
+$("change").onclick = () => { if (saved.link) { saved.link = null; save(); setOnline(false); } connect(); };
+
+let scanning = false;
+$("scan").onclick = async () => {
+  scanning = true; problem("");
+  $("connect").hidden = true; $("frame").hidden = false;
+  try {
+    if (!window.jsQR) {
+      const url = await stored("https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js", note);
+      await new Promise((resolve, reject) => document.head.append(Object.assign(document.createElement("script"), { src: url, onload: resolve, onerror: reject })));
+    }
+    await camera("environment");
+    note("Point the camera at the QR code in Blender");
+    const pen = Object.assign(document.createElement("canvas"), {}).getContext("2d", { willReadFrequently: true });
+    let text;
+    while (scanning && !text) {
+      const k = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight)), w = pen.canvas.width = Math.round(video.videoWidth * k), h = pen.canvas.height = Math.round(video.videoHeight * k);
+      pen.drawImage(video, 0, 0, w, h);
+      const found = window.jsQR(pen.getImageData(0, 0, w, h).data, w, h)?.data;
+      if (found && LINK.test(found)) text = found;
+      else if (found) note("That is another QR code. Use the one in the Face Live panel.");
+      await pause(60);
+    }
+    stopScan();
+    if (text) { note("Connecting..."); await pair(text); } else connect();
+  } catch (error) { stopScan(); connect(error.name === "NotAllowedError" ? "The camera is not allowed. Allow it in the Android settings of this app, or type the code." : error.message); }
+};
+function stopScan() { scanning = false; $("frame").hidden = true; note(""); closeCamera(); }
+$("unscan").onclick = () => { scanning = false; };
+
+// Started by Blender over USB, or by the page that the phone's own camera opened.
+window.fromCable = async () => {
+  const [kind, text] = Native.start().split("|");
+  if (kind === "usb") { connect("Connecting over USB..."); await pair(text).catch(e => problem(e.message)); }
+  if (kind === "link") {
+    connect();
+    if (!LINK.test(text)) return problem("This link does not come from Face Live.");
+    $("ask").firstElementChild.textContent = "Connect to Blender at " + text.split("#")[0] + "?";
+    $("ask").hidden = false;
+    $("yes").onclick = () => { $("ask").hidden = true; pair(text).catch(e => problem(e.message)); };
+  }
+  return Boolean(kind);
+};
+
+// --- camera and tracking
+let mode = "live", facing = "user", inFlight = 0, frames = 0, sent = 0, busy = false, still = -1, lastTick = performance.now();
+function closeCamera() { video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; }
+async function camera(side) {
+  closeCamera();
+  video.removeAttribute("src");
+  const size = side === "user" || mode === "live" && !scanning ? { width: { ideal: 640 }, height: { ideal: 480 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
+  video.srcObject = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: side, frameRate: { ideal: 60 }, ...size } });
+  await video.play();
+  view.classList.toggle("mirror", side === "user");
+}
+async function startLive() {
+  try {
+    tracker.reset(); tracker.open(false); still = -1;
+    note("Starting the camera...");
+    await camera(facing);
+    await tracker.load(note);
+    if (saved.body) await tracker.setBody(true, note);
+    note("");
+  } catch (error) { note(error.name === "NotAllowedError" ? "The camera is not allowed. Allow it in the Android settings of this app." : error.message); }
+}
+$("flip").onclick = () => { facing = facing === "user" ? "environment" : "user"; startLive(); };
+
+const METERS = {
+  "Jaw": b => b.jawOpen, "Smile": b => (b.mouthSmileLeft + b.mouthSmileRight) / 2, "Pucker": b => b.mouthPucker,
+  "Brows up": b => b.browInnerUp, "Frown": b => (b.browDownLeft + b.browDownRight) / 2,
+  "Blink L": b => b.eyeBlinkLeft, "Blink R": b => b.eyeBlinkRight, "Tongue": b => b.tongueOut ?? 0,
+  "Cheeks": b => b.cheekPuff, "Nose": b => (b.noseSneerLeft + b.noseSneerRight) / 2,
+};
+const bars = Object.entries(METERS).map(([name, value]) => {
+  const bar = document.createElement("b");
+  $("meters").append(name, bar);
+  return b => { bar.style.backgroundSize = 100 * value(b) + "% 100%"; };
+});
+
+function tick() {
+  requestAnimationFrame(tick);
+  if (scanning) { if (video.readyState > 1) tracker.draw(); return; }
+  if (!tracker.landmarker || busy || video.readyState < 2 || !$("connect").hidden) return;
+  if (video.currentTime === still) return;
+  still = video.currentTime;
+  const now = performance.now(), frame = tracker.detect(now - lastTick);
+  lastTick = now;
+  if (!frame) { if (mode === "file") still = -1; return lost(true); }  // keep sweeping a still picture
+  lost(false);
+  frames++;
+  if (saved.bars) bars.forEach(show => show(frame.b));
+  if (saved.link && inFlight < 3) {  // a slow link drops frames instead of adding delay
+    inFlight++;
+    send({ ...frame, clock: performance.timeOrigin / 1000 + now / 1000 }).then(() => { sent++; }, () => {}).finally(() => { inFlight--; });
+  }
+}
+requestAnimationFrame(tick);
+let missing = 0;
+function lost(yes) {
+  if (!yes) { if (missing > 30) note(""); missing = 0; }
+  else if (++missing === 31) note("Looking for your face...");
+}
+setInterval(() => {
+  const span = $("pill").lastElementChild;
+  span.textContent = online ? saved.link.name + (mode === "live" ? `  ${sent} fps` : "") : saved.link ? "Looking for " + saved.link.name : `Not connected  ${frames} fps`;
+  sent = frames = 0;
+}, 1000);
+
+// --- recording
+function showRecording() {
+  $("rec").classList.toggle("on", recording);
+  $("rec").setAttribute("aria-label", recording ? "Stop recording" : "Record");
+  $("timer").hidden = !recording;
+  $("body").disabled = $("voice").disabled = recording;
+  clock(); showReplay();
+}
+function showReplay() {
+  $("replay").hidden = !take || recording || mode !== "live";
+  $("replay").classList.toggle("on", playing);
+  $("replay").textContent = playing ? "Back to live" : "Play last take";
+}
+$("replay").onclick = () => command("play");
+function clock() {
+  const s = Math.floor((performance.now() - since) / 1000);
+  $("timer").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+setInterval(clock, 200);
+const command = cmd => send({ cmd }).catch(error => note(error.message, 5));
+let counting = 0;
+$("rec").onclick = async () => {
+  if (counting) { counting = 0; $("count").hidden = true; return; }
+  if (!online) return note("Connect to Blender first.", 4);
+  mic?.context.resume();
+  if (!recording && saved.wait) {
+    const mine = counting = Math.random();
+    $("count").hidden = false;
+    for (let left = saved.wait; left; left--) {
+      $("count").textContent = left;
+      await pause(1000);
+      if (counting !== mine) return;
+    }
+    counting = 0; $("count").hidden = true;
+  }
+  $("rec").disabled = true;  // Blender switches a moment later: no double press
+  await command("record");
+  await pause(400);
+  $("rec").disabled = false;
+};
+const neutral = () => tracker.learner.settle().then(() => send({ cmd: "neutral" })).then(() => note("Neutral pose set", 3), error => note(error.message, 5));
+$("neutral").onclick = $("still").onclick = neutral;
+
+// --- shoulders, arms and hands
+const pressed = (id, on) => { $(id).classList.toggle("on", on); $(id).setAttribute("aria-pressed", on); };
+$("body").onclick = async () => {
+  $("body").disabled = true;
+  try {
+    await tracker.setBody(!tracker.body, note);
+    note(tracker.body ? "Stand back until your shoulders and hands are in the picture." : "", 5);
+  } catch (error) { note(error.message, 5); }
+  $("body").disabled = false;
+  saved.body = tracker.body; apply();
+};
+
+// --- voice: the microphone runs while Voice is on, only recordings leave the phone
+const MIC = `registerProcessor("mic", class extends AudioWorkletProcessor {
+  constructor() { super(); this.part = new Float32Array(4096); this.size = 0; }
+  process([[samples]]) {
+    for (const v of samples ?? []) {
+      this.part[this.size++] = v;
+      if (this.size === 4096) { this.port.postMessage([currentTime, this.part.slice()]); this.size = 0; }
+    }
+    return true;
+  }
+})`;
+let mic = null, heard = [], speaking = false;  // heard: [start on the phone's clock, samples]
+async function listen(on) {
+  mic?.stream.getTracks().forEach(t => t.stop());
+  mic?.context.close();
+  mic = null; heard = [];
+  if (!on) return;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  const context = new AudioContext();
+  mic = { stream, context };
+  await context.audioWorklet.addModule(URL.createObjectURL(new Blob([MIC], { type: "text/javascript" })));
+  const node = new AudioWorkletNode(context, "mic", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+  let ahead = Infinity;  // from the clock of the sound to ours, by the fastest delivery
+  node.port.onmessage = ({ data: [end, part] }) => {
+    const now = (performance.timeOrigin + performance.now()) / 1000;
+    ahead = Math.min(ahead, now - end);
+    heard.push([end + ahead - part.length / context.sampleRate, part]);
+    if (!speaking) while (heard.length > 2 * context.sampleRate / 4096) heard.shift();  // Blender reports the start a moment late
+    speak();
+  };
+  context.createMediaStreamSource(stream).connect(node);
+}
+let sending = false;
+async function speak() {
+  if (sending || !mic || (!recording && !speaking)) return;
+  sending = true;
+  const first = !speaking, rate = mic.context.sampleRate;
+  speaking = true;
+  const done = !recording, parts = heard.splice(0, 4), last = done && !heard.length, out = new Int16Array(parts.reduce((n, [, p]) => n + p.length, 0));
+  let at = 0;
+  for (const [, part] of parts) for (const v of part) out[at++] = Math.max(-1, Math.min(1, v)) * 32767;
+  let text = "";
+  for (const byte of new Uint8Array(out.buffer)) text += String.fromCharCode(byte);
+  try {
+    await send({ voice: btoa(text), rate, first, clock: parts[0]?.[0] ?? (performance.timeOrigin + performance.now()) / 1000, done: last });
+  } catch (error) { note("The voice did not reach Blender.", 5); heard = []; }
+  if (last) speaking = false;
+  sending = false;
+}
+$("voice").onclick = async () => {
+  $("voice").disabled = true;
+  try { await listen(!mic); note(mic ? "Your voice is recorded with the next takes." : "", 4); }
+  catch (error) { mic = null; note(error.name === "NotAllowedError" ? "The microphone is not allowed. Allow it in the Android settings of this app." : error.message, 6); }
+  $("voice").disabled = false;
+  saved.voice = !!mic; apply();
+};
+
+// --- lessons for the face
+const lessons = lessonSheet($("lessons"), tracker, () => { $("lessons").hidden = true; });
+$("teach").onclick = $("teachfile").onclick = () => { lessons.show(); $("lessons").hidden = false; };
+
+// --- video files
+$("picker").onchange = async () => {
+  const file = $("picker").files[0];
+  $("picker").value = "";
+  if (!file) return;
+  try {
+    closeCamera();
+    if (video.src) URL.revokeObjectURL(video.src);
+    tracker.reset(); tracker.open(true); view.classList.remove("mirror");
+    await new Promise((resolve, reject) => {
+      video.onloadeddata = resolve;
+      video.onerror = () => reject(new Error("This phone cannot read the video."));
+      video.src = URL.createObjectURL(file); video.load();
+    });
+    video.onerror = null;
+    await tracker.seek(0);
+    $("seek").max = video.duration; $("seek").value = 0;
+    $("player").hidden = false; still = -1;
+    await tracker.load(note);
+    note("Move to a relaxed face and set neutral, then process.");
+  } catch (error) { note(error.message); }
+};
+$("seek").oninput = () => { video.currentTime = +$("seek").value; };
+$("process").onclick = async () => {
+  if (busy) { tracker.cancelled = true; return; }
+  if (!online) return note("Connect to Blender first.", 4);
+  busy = true;
+  $("process").textContent = "Stop"; $("done").hidden = false; $("seek").hidden = true;
+  $("still").disabled = $("teachfile").disabled = $("picker").disabled = true;
+  try {
+    const { found, total } = await tracker.process(rate, send, (i, all) => { $("done").value = i / all; note(`${i} of ${all} frames`); });
+    note(`Done: face found in ${found} of ${total} frames. The take is in Blender.`);
+  } catch (error) { note(error.message); }
+  $("process").textContent = "Process video"; $("done").hidden = true; $("seek").hidden = false;
+  $("still").disabled = $("teachfile").disabled = $("picker").disabled = false;
+  still = video.currentTime; busy = false;
+};
+
+// --- pages and settings
+function tab(name) {
+  if (busy) return note("Stop processing first.", 3);
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  $("settings").hidden = name !== "settings";
+  if (name === "settings") return;
+  const changed = name !== mode || !video.srcObject && name === "live";
+  mode = name;
+  document.body.classList.toggle("file", name === "file");
+  $("live").hidden = $("flip").hidden = name === "file"; $("file").hidden = name !== "file";
+  $("lessons").hidden = true; lessons.stop();
+  showReplay();
+  if (!changed) return;
+  if (name === "live") { if (video.src) URL.revokeObjectURL(video.src); $("player").hidden = true; startLive(); }
+  else { closeCamera(); note("Choose a video with one face in it."); view.getContext("2d").clearRect(0, 0, view.width, view.height); }
+}
+document.querySelectorAll("nav button").forEach(b => { b.onclick = () => tab(b.dataset.tab); });
+function apply() {
+  document.querySelectorAll("#wait button").forEach(b => b.classList.toggle("on", +b.dataset.wait === saved.wait));
+  $("mesh").checked = tracker.mesh = saved.mesh;
+  $("bars").checked = saved.bars; $("meters").hidden = !saved.bars;
+  pressed("body", saved.body); pressed("voice", saved.voice);
+  save();
+}
+document.querySelectorAll("#wait button").forEach(b => { b.onclick = () => { saved.wait = +b.dataset.wait; apply(); }; });
+$("mesh").onchange = () => { saved.mesh = $("mesh").checked; apply(); };
+$("bars").onchange = () => { saved.bars = $("bars").checked; apply(); };
+window.goBack = () => {
+  if (scanning) scanning = false;
+  else if (!$("lessons").hidden) { $("lessons").hidden = true; lessons.stop(); }
+  else if (!$("connect").hidden && saved.link) $("connect").hidden = true;
+  else if (!$("settings").hidden || mode === "file" && $("connect").hidden) tab("live");
+  else return false;
+  return true;
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) listen(false); else if (saved.voice) listen(true).catch(() => {});  // never listen in the background
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) askGitHub(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && mode === "live" && $("connect").hidden && !scanning) startLive(); });
+
+apply();
+setOnline(false);
+if (saved.voice) listen(true).catch(() => { saved.voice = false; apply(); });
+if (!await window.fromCable()) {
+  if (saved.link) { $("connect").hidden = true; tab("live"); } else connect();
+}
+</script>
+</html>
