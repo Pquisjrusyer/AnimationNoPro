@@ -23,7 +23,7 @@ TOOLS = [
     tool("status", "Scene objects, chosen model parts, missing landmarks, takes, settings and the video job's state. Call first."),
     tool("setup", "Choose the model parts by object name and set options. The face must look along -Y, Z up. "
          "Empty string clears a part. smoothing 0-0.95; reduce is keyframe reduction tolerance (0 keeps all, 0.01 is safe). "
-         "body: neck and spine follow the head, shoulders, arms, hands and fingers follow the camera (needs head and head_bone).",
+         "body: neck and spine follow the head, shoulders, arms, hands, fingers and, when the feet are in the picture, hips and legs follow the camera (needs head and head_bone).",
          face=STR, eye_left=STR, eye_right=STR, teeth=STR, tongue=STR, head=STR, head_bone=STR,
          gain=NUM, smoothing=NUM, reduce=NUM, mirror=BOOL, strength=NUM, body=BOOL),
     tool("sample", "Add a ready character with all 52 expressions and a body rig, and choose it as the model.", ["character"],

@@ -35,6 +35,12 @@ export async function stored(url, say) {
   return URL.createObjectURL(await found.blob());
 }
 
+// Focal length of the camera, as a part of the longer side of the picture. shortcut: a usual phone or webcam, another lens
+// only makes steps towards the camera too long or too short.
+const LENS = .8;
+// Drawn over the picture: pairs of points, counted from the left shoulder. Arms, then hips and legs.
+const BONES = [[0, 1], [0, 2], [2, 4], [1, 3], [3, 5], [12, 13], ...[12, 13].flatMap(i => [[i, i + 2], [i + 2, i + 4], [i + 4, i + 8]])];
+
 export class Tracker {
   // inset: draw an enlarged face in the corner, for wide pictures with a small face
   constructor(video, view, { inset = true, mesh = true } = {}) {
@@ -44,8 +50,8 @@ export class Tracker {
     this.mine = new Learner();  // the face of the user, remembered
     this.learner = this.mine;
     this.lesson = null;     // name of the one the user shows now
-    this.body = false;      // also look for shoulders, arms and hands
-    this.limbs = null;      // where the arms were last seen, to draw them and to tell the hands apart
+    this.body = false;      // also look for shoulders, arms, hands and legs
+    this.limbs = null;      // where arms and legs were last seen, to draw them and to tell the hands apart
     this.fingers = [];      // the same for the hands
     this.reset();
   }
@@ -97,11 +103,44 @@ export class Tracker {
     this.fingers = [];
   }
 
-  // Points 11 to 24: shoulders, elbows, wrists, fingers and hips, in meters, each with how sure the detector is.
+  // p: points 11 to 24, shoulders, elbows, wrists, fingers and hips, in meters around the hips, each with how sure the
+  // detector is. l: points 25 to 32, knees, ankles, heels and toes, missing when they are not in the picture. They are apart
+  // because add-ons before 0.10 only accept 14 points.
+  // r: where the hips are, in meters from the camera, then where both ankles are in the picture, right and down for each meter
+  // away from the camera.
   pose() {
     const { video } = this, found = this.poser.detectForVideo(video, this.clock);
-    this.limbs = found.landmarks[0]?.slice(11, 25) ?? null;
-    return found.worldLandmarks[0]?.slice(11, 25).flatMap(p => [p.x, p.y, p.z, p.visibility].map(v => +v.toFixed(3)));
+    const flat = found.landmarks[0], round = found.worldLandmarks[0];
+    this.limbs = flat?.slice(11) ?? null;
+    if (!flat) return {};
+    // Legs outside of the picture are a guess. A leg that hides the other one is not.
+    const legs = flat.slice(23, 29).every(p => p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1);
+    const part = (from, to) => round.slice(from, to).flatMap(p => [p.x, p.y, p.z, p.visibility].map(v => +v.toFixed(3)));
+    return { p: part(11, 25), ...(legs && { l: part(25, 33), r: this.place(flat, round)?.concat(this.ankles(flat)) }) };
+  }
+
+  ankles(flat) {
+    const { videoWidth: W, videoHeight: H } = this.video, long = Math.max(W, H) * LENS;
+    return [27, 28].flatMap(i => [(flat[i].x - .5) * W / long, (flat[i].y - .5) * H / long].map(v => +v.toFixed(4)));
+  }
+
+  // The move that makes the body in meters cover the body in the picture: u * (Z + z) = LENS * (X + x), the same for v and Y,
+  // for every point, with the smallest error over all of them.
+  place(flat, round) {
+    const { videoWidth: W, videoHeight: H } = this.video, long = Math.max(W, H);
+    const rows = [11, 12, 23, 24, 25, 26, 27, 28].filter(i => flat[i].visibility > .5).map(i => {
+      const u = (flat[i].x - .5) * W / long, v = (flat[i].y - .5) * H / long, { x, y, z } = round[i];
+      return [u, v, u * z - LENS * x, v * z - LENS * y];
+    });
+    if (rows.length < 4) return undefined;
+    const mean = [0, 1, 2, 3].map(k => rows.reduce((sum, row) => sum + row[k], 0) / rows.length);
+    let top = 0, bottom = 0;
+    for (const row of rows) {
+      const [u, v, a, b] = row.map((value, k) => value - mean[k]);
+      top -= u * a + v * b; bottom += u * u + v * v;
+    }
+    const z = top / bottom;
+    return [(mean[0] * z + mean[2]) / LENS, (mean[1] * z + mean[3]) / LENS, z].map(v => +v.toFixed(3));
   }
 
   // {side: 21 points of the hand in meters}. The detector mixes up left and right when it sees a hand from its edge, and
@@ -168,7 +207,8 @@ export class Tracker {
   }
 
   // Small faces are missed in a full frame, so the detector only sees a square around the face.
-  detect(step) {
+  // again: another look for the face in the same picture. Without a face b is empty and m is missing.
+  detect(step, again = false) {
     const { video, patch, crop } = this, W = video.videoWidth, H = video.videoHeight;
     const area = crop ? { x: crop.x - crop.size / 2, y: crop.y - crop.size / 2, w: crop.size, h: crop.size }
                       : { x: 0, y: 0, w: W, h: H };
@@ -189,15 +229,14 @@ export class Tracker {
       this.search = 0; this.retries = 3;
     } else if (this.retries > 0) this.retries--;  // the tracker misses a beat whenever the region moves
     else this.crop = this.nextRegion();
-    let limbs, hands;
-    if (this.body) {  // live, body and hands take turns, so the face keeps its frame rate
+    const b = {}, frame = { b };
+    if (this.body && !again) {  // live, body and hands take turns, so the face keeps its frame rate
       this.turn = !this.turn;
-      if (this.turn || video.paused) limbs = this.pose();
-      if (!this.turn || video.paused) hands = this.hands();
+      if (this.turn || video.paused) Object.assign(frame, this.pose());
+      if (!this.turn || video.paused) frame.h = this.hands();
     }
     this.draw(points);
-    if (!points) return null;
-    const b = {};
+    if (!points) return frame.p || frame.h ? frame : null;  // someone who bows or turns around still moves
     for (const c of result.faceBlendshapes[0].categories) b[c.categoryName] = +c.score.toFixed(4);
     const matrix = result.facialTransformationMatrixes[0].data;
     if (this.lesson || this.learner.model) {
@@ -205,7 +244,8 @@ export class Tracker {
       if (this.lesson) this.seen.push(x);
       if (this.learner.model) this.learner.apply(x, b);
     }
-    return { b, m: Array.from(matrix, v => +v.toFixed(5)), p: limbs, h: hands };
+    frame.m = Array.from(matrix, v => +v.toFixed(5));
+    return frame;
   }
 
   draw(points) {
@@ -227,7 +267,7 @@ export class Tracker {
     if (this.limbs && this.mesh) {
       pen.strokeStyle = "#3dd68c"; pen.lineWidth = Math.max(3, w / 160); pen.lineCap = "round";
       pen.beginPath();
-      for (const [a, b] of [[0, 1], [0, 2], [2, 4], [1, 3], [3, 5]]) {
+      for (const [a, b] of BONES) {
         const [from, to] = [this.limbs[a], this.limbs[b]];
         if (Math.min(from.visibility, to.visibility) > .5) { pen.moveTo(from.x * w, from.y * h); pen.lineTo(to.x * w, to.y * h); }
       }
@@ -257,7 +297,7 @@ export class Tracker {
   // Every frame of the open video at Blender's rate. send() gets the pieces of the take.
   async process(rate, send, progress) {
     const total = Math.max(1, Math.floor(this.video.duration * rate));
-    let batch = [], found = 0, first = true;
+    let batch = [], found = 0, seen = 0, first = true;
     this.cancelled = false;
     if (this.box) this.crop = this.box;  // otherwise keep following the face found in the preview
     for (let i = 0; i < total; i++) {
@@ -265,12 +305,16 @@ export class Tracker {
       await this.seek((i + .5) / rate);
       let frame = this.detect(1000 / rate);
       // Lost the face: spend a few more looks on this picture, a full sweep on the first one.
-      for (let extra = this.box ? 4 : i ? 8 : 200; !frame && extra; extra--) frame = this.detect(1);
-      if (frame) { batch.push({ ...frame, t: i / rate }); found++; }
+      for (let extra = this.box ? 4 : i ? 8 : 200; !frame?.m && extra; extra--) {
+        const face = this.detect(1, true);
+        if (face) frame = { ...frame, ...face };
+      }
+      if (frame) { batch.push({ ...frame, t: i / rate }); seen++; }
+      if (frame?.m) found++;
       if (batch.length === 15) { await send({ take: batch, first, done: false }); batch = []; first = false; }
       progress(i + 1, total, found);
     }
-    if (!found) throw new Error("No face found in the video.");
+    if (!seen) throw new Error("No face found in the video.");
     await send({ take: batch, first, done: true });
     return { found, total };
   }

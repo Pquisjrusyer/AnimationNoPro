@@ -16,7 +16,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .body import HAND, POINTS
+from .body import HAND, LEGS, POINTS
 from .shapes import ARKIT
 
 FILES = {"tracker.js": "text/javascript; charset=utf-8", "lessons.js": "text/javascript; charset=utf-8", "lessons.webp": "image/webp"}
@@ -25,22 +25,23 @@ LONGEST = 1200  # seconds of voice kept for one take
 
 
 def parse_frame(data):
-    """Phone JSON -> ({ARKit name: 0..1}, 16 floats or None, (body points or None, {side: hand points}) or None).
+    """Phone JSON -> ({ARKit name: 0..1}, 16 floats or None, (what body.turns() needs or None, {side: hand points}) or None).
     Raises ValueError on bad input."""
     if not isinstance(data, dict) or not isinstance(data.get("b"), dict) or not isinstance(data.get("h", {}), dict):
         raise ValueError("bad frame")
     try:
         values = {n: float(data["b"][n]) for n in ARKIT if n in data["b"]}
         matrix = [float(v) for v in data["m"]] if data.get("m") else None
-        pose = [float(v) for v in data["p"]] if data.get("p") else None
+        pose, legs, place = ([float(v) for v in data[k]] if data.get(k) else None for k in "plr")
         hands = {side: [float(v) for v in data["h"][side]] for side in "LR" if data.get("h", {}).get(side)}
     except (TypeError, OverflowError) as error:
         raise ValueError("bad number") from error
-    if not all(map(math.isfinite, [*values.values(), *(matrix or []), *(pose or []), *hands.get("L", []), *hands.get("R", [])])):
+    if not all(map(math.isfinite, [*values.values(), *(matrix or []), *(pose or []), *(legs or []), *(place or []), *hands.get("L", []), *hands.get("R", [])])):
         raise ValueError("bad number")
-    if (matrix and len(matrix) != 16) or (pose and len(pose) != POINTS * 4) or any(len(h) != HAND * 3 for h in hands.values()):
+    sizes = (matrix, 16), (pose, POINTS * 4), (legs, LEGS * 4), (place, 7), *((h, HAND * 3) for h in hands.values())
+    if any(part and len(part) != size for part, size in sizes):
         raise ValueError("bad size")
-    return {n: min(max(v, 0.0), 1.0) for n, v in values.items()}, matrix, (pose, hands) if pose or hands else None
+    return {n: min(max(v, 0.0), 1.0) for n, v in values.items()}, matrix, ((pose, legs or (), place) if pose else None, hands) if pose or hands else None
 
 
 def parse_timed(data):

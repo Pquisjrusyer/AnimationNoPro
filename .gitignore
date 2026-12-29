@@ -4,3 +4,4 @@ __pycache__/
 android-sdk/
 # Whoever has this key can sign updates that phones accept. Keep a copy in a safe place, never in public.
 android/debug.keystore
+samples/parts/

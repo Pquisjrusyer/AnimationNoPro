@@ -35,6 +35,22 @@ def points(left, right=None, sure=1.0, hips=1.0):
     return out
 
 
+def legs(left, right=None, sure=1.0):
+    """Blender positions of knee, ankle, heel, toe -> the points of the legs as the phone sends them. right: left mirrored."""
+    left = [Vector(p) for p in left]
+    right = [Vector(p) for p in right] if right else [Vector((-p.x, p.y, p.z)) for p in left]
+    return [v for pair in zip(left, right) for p in pair for v in (p.x, -p.z, p.y, sure)]
+
+
+def placed(pose, low, x, away, up=0.0):
+    """points() and legs() of somebody with the hips there, counted from the camera -> what the phone sends as "r"."""
+    out, hips = [x, -up, away], [(pose[48 + k] + pose[52 + k]) / 2 for k in range(3)]
+    for i in (8, 12):  # both ankles
+        right, down, back = (low[i + k] - hips[k] + out[k] for k in range(3))
+        out += right / back, down / back
+    return out
+
+
 def hand(side, turn=Quaternion(), **curls):
     """What the phone sends for a hand: turned from the T-pose, with the joints of some fingers bent by an angle."""
     way, spots = 1 if side == "L" else -1, [Vector()]
@@ -62,6 +78,9 @@ def near(a, b, degrees):
 T_POSE = [(.18, 0, 1.4), (.45, 0, 1.4), (.7, 0, 1.4), (.8, .03, 1.4), (.8, -.03, 1.4), (.75, -.05, 1.4), (.1, 0, .9)]
 FORWARD = [(.18, 0, 1.4), (.45, 0, 1.4), (.45, -.25, 1.4), (.48, -.35, 1.4), (.42, -.35, 1.4), (.4, -.3, 1.4), (.1, 0, .9)]
 UP = [(.18, 0, 1.4), (.45, 0, 1.4), (.45, 0, 1.65), (.45, .03, 1.75), (.45, -.03, 1.75), (.42, -.05, 1.7), (.1, 0, .9)]
+STRAIGHT = [(.1, 0, .5), (.1, 0, .1), (.1, .05, .03), (.1, -.15, .03)]
+FORWARD_LEG = [(.1, -.4, .9), (.1, -.4, .5), (.1, -.35, .43), (.1, -.55, .43)]  # thigh level, shin down
+OPEN_LEG = [(.383, 0, .617), (.666, 0, .334), (.666, .05, .264), (.666, -.15, .264)]  # 45 degrees to the side
 
 # --- joints: a T-pose is no rotation, and mirroring swaps the sides
 for name, q in body.turns(points(T_POSE)).items():
@@ -71,6 +90,53 @@ flipped = body.mirrored(bent)
 expected = body.turns(points(T_POSE, [(-p[0], p[1], p[2]) for p in FORWARD]))
 assert all(flipped[n].rotation_difference(expected[n]).angle < 1e-3 for n in expected), "mirror"
 assert body.turns(points(T_POSE, sure=.2)) == {} and set(body.turns(points(T_POSE, hips=.1))) >= {"chest", "forearm.L"}
+
+# --- legs: standing is no rotation, they need the whole leg in the picture, and mirroring swaps the sides
+measured, body.DEPTH = body.DEPTH, dict.fromkeys(body.DEPTH, (1, 0))  # these points have no error of the detector
+
+
+def seen(pose, low, x=0, away=3, up=0):
+    return body.turns(points(pose), low, placed(points(pose), low, x, away, up))
+
+
+still = seen(T_POSE, legs(STRAIGHT), .1, 3, -.2)
+steps = {f"{n}.{s}" for n in ("step", "ray") for s in "LR"}
+assert set(still) == {"chest", *steps, *body.STANDING, *(f"{j}.{s}" for j in ("upper_arm", "forearm") for s in "LR")}
+assert all(still[n].rotation_difference(Quaternion()).angle < 1e-3 for n in body.STANDING), still
+assert (still["step.L"] - Vector((.2, 3, -1))).length < 1e-6, "sideways, away from the camera, up"
+assert not set(body.STANDING) & set(body.turns(points(T_POSE), legs(STRAIGHT, sure=.2), (0, 0, 3))), "no guessed legs"
+step = seen(T_POSE, legs(FORWARD_LEG, [(-x, y, z) for x, y, z in OPEN_LEG]), .3)
+for joint, way in (("thigh.L", (0, -1, 0)), ("shin.L", (0, 0, -1)), ("thigh.R", (-.7, 0, -.7)), ("shin.R", (-.7, 0, -.7))):
+    assert near(step[joint] @ -body.UP, way, 1), (joint, step[joint] @ -body.UP)
+assert near(step["foot.L"] @ body.FRONT, (0, -1, 0), 1) and near(step["thigh.L"] @ body.ACROSS, (1, 0, 0), 1)
+other = seen(T_POSE, legs(OPEN_LEG, [(-x, y, z) for x, y, z in FORWARD_LEG]), -.3)
+assert all(body.mirrored(step)[n].rotation_difference(other[n]).angle < 1e-3 for n in body.STANDING), "mirrored legs"
+assert all((body.mirrored(step)[n] - other[n]).length < 1e-6 for n in steps)
+hyper = [(.1, .1, .5), (.1, 0, .1), *STRAIGHT[2:]]  # the knee behind the line from hip to ankle: an error of the depth
+assert near(body.turns(points(T_POSE), legs(hyper))["shin.L"] @ -body.UP, (0, 0, -1), 1), "knees do not bend forwards"
+
+# --- the neutral pose: who stood straight stands straight, and steps count from there, in the direction of the person
+for camera in (0, .3, .5, 1):  # its height over the ankles: from high enough it sees where on the floor they are
+    base = seen(T_POSE, legs(STRAIGHT), .2, 3, .8 - camera)
+    for x, away, up, expected in ((.2, 3, 0, (0, 0, 0)), (.7, 2, 0, (.5, -1, 0)), (.2, 3, .4, (0, 0, .4))):  # stands, walks, jumps
+        found = body.neutral(seen(T_POSE, legs(STRAIGHT), x, away, .8 - camera + up), base)
+        spot = (found["step.L"] + found["step.R"]) / 2
+        assert (spot - Vector(expected)).length < 1e-3, (camera, expected, spot)
+tilted = Matrix.Rotation(-.3, 3, "X")  # the camera looks up or down, and the detector sees bent knees
+crooked = lambda spots: [tilted @ Vector(p) for p in spots]
+base = seen(crooked(T_POSE), legs(crooked([(.1, -.05, .5), (.1, .02, .1), *STRAIGHT[2:]])))
+found = body.neutral(base, base)
+for name, way in body.LINES.items():
+    assert abs(body.tilt(way, found[name] @ way)) < 1e-3, (name, "straight at the neutral pose")
+assert (found["step.L"] + found["step.R"]).length < 1e-3
+bow = [Matrix.Rotation(.8, 3, "X") @ (Vector(p) - Vector((0, 0, .9))) + Vector((0, 0, .9)) for p in T_POSE]
+found = body.neutral(seen(crooked(bow), legs(crooked(STRAIGHT))), base)
+assert abs(body.tilt(body.UP, found["chest"] @ body.UP) - .8) < .1, "bowing"
+half = body.neutral(body.turns(points(crooked(T_POSE))), base)
+assert abs(body.tilt(body.UP, half["chest"] @ body.UP)) < 1e-3, "without legs nobody knows whether the person bows"
+body.DEPTH = measured
+stands = body.neutral(seen(T_POSE, legs(STRAIGHT)), seen(T_POSE, legs(STRAIGHT)))
+assert all(abs(body.tilt(way, stands[n] @ way)) < 1e-3 for n, way in body.LINES.items()), "errors of the depth are gone"
 
 # --- hands: flat in the T-pose is no rotation, a bent finger moves alone, and mirroring swaps the sides
 for side in "LR":
@@ -88,7 +154,7 @@ right = body.hands({"R": hand("R", Quaternion((spin.w, spin.x, -spin.y, -spin.z)
 assert all(body.mirrored(left)[n].rotation_difference(right[n]).angle < 1e-3 for n in right), "mirrored hands"
 
 # --- the characters
-JOINTS = {"head", "neck", "chest"} | {f"{j}.{s}" for j in (*body.STEMS, *(f + n for f in body.FINGERS for n in "123")) for s in "LR"}
+JOINTS = {"head", "neck", "chest", "hips"} | {f"{j}.{s}" for j in (*body.STEMS, *(f + n for f in body.FINGERS for n in "123")) for s in "LR"}
 # Raised hands with the palms to the camera, middle finger bent
 RAISED = {s: body.between(Vector((0, 0, 1)), Vector((-way, 0, 0)), Vector((way, 0, 0)), body.FRONT) for s, way in (("L", 1), ("R", -1))}
 SHOWN = {s: hand(s, q, middle=1.0) for s, q in RAISED.items()}
@@ -144,13 +210,45 @@ for kind, other in (("man", "woman"), ("woman", "man")):
     bpy.context.view_layer.update()
     turned = props.head.pose.bones["head"].matrix.to_quaternion() @ before.inverted()
     assert turned.rotation_difference(look).angle < 1e-3, turned
-    face_live.apply(props, {}, body.RELAXED | {"head": Quaternion()})
+    # Legs: they point where the legs of the person point, and the lowest sole is on the floor.
+    foot = lambda side, bones=("foot", "ball"): [rig.matrix_world @ rig.pose.bones[f"{b}_{side}"].head for b in bones]
+    face_live.apply(props, {}, body.RELAXED | body.STANDING)
+    bpy.context.view_layer.update()
+    ground = min(p.z for p in foot("l"))
+    rest = lambda name: rig.matrix_world @ rig.data.bones[name].head_local
+    size, middle = (rest("pelvis").z - ground) / body.TALL, (rest("foot_l") + rest("foot_r")) / 2
+    for pose, floor_side in ((legs(FORWARD_LEG, [(-x, y, z) for x, y, z in STRAIGHT]), "r"), (legs(OPEN_LEG), "l"), (legs(FORWARD_LEG), "l")):
+        found = seen(T_POSE, pose) | {"step.L": Vector((.55, -.9, .05)), "step.R": Vector((.35, -.9, .05))}
+        face_live.apply(props, {}, found)
+        for joint, name in (("thigh", "thigh"), ("shin", "calf")):
+            for s in "LR":
+                assert near(direction(f"{name}_{s.lower()}"), found[f"{joint}.{s}"] @ -body.UP, 3), (kind, joint, s)
+        assert abs(min(p.z for s in "lr" for p in foot(s)) - ground) < .005, (kind, "on the floor")
+        assert abs(min(p.z for p in foot(floor_side)) - ground) < .005
+        stands = "r" if floor_side == "r" else "lr"  # the feet on the floor go where the camera saw them
+        spot = sum((foot(s)[0] for s in stands), Vector()) / len(stands) - middle
+        assert (spot.xy - Vector((.35 if floor_side == "r" else .45, -.9)) * size).length < .01, ("steps", spot, size)
+    face_live.apply(props, {}, body.RELAXED | body.STANDING | {"step.L": Vector((0, 0, .4)), "step.R": Vector((0, 0, .5))})
+    bpy.context.view_layer.update()
+    assert abs(min(p.z for s in "lr" for p in foot(s)) - ground - .4 * size) < .02, "jumping"
+    bowed = body.STANDING | {"hips": Quaternion((1, 0, 0), .5), "chest": Quaternion((1, 0, 0), 1.0)}
+    face_live.apply(props, {}, body.RELAXED | bowed)
+    assert near(direction("spine_03"), (0, -math.sin(1), math.cos(1)), 20) and near(direction("thigh_l"), (0, 0, -1), 3), "bowing"
+    face_live.apply(props, {}, body.RELAXED | body.STANDING | {"head": Quaternion(), "step.L": Vector(), "step.R": Vector()})
+    assert rig.pose.bones["pelvis"].location.length < .03, rig.pose.bones["pelvis"].location
 assert len([c for c in scene.collection.children if "face_live_sample" in c]) == 2
 assert bpy.ops.face_live.sample(kind="man") == {"FINISHED"} and len(scene.collection.children) == 3 - ("Collection" not in scene.collection.children)
 man = props.face
 assert scene.objects["Cube"].hide_get(), "the default cube does not cover the sample"
 
-# --- fingers of other rigs: their names, and an armature that is turned on its side like imported files
+# --- fingers and legs of other rigs: their names, and an armature that is turned on its side like imported files
+leg_names = {
+    "Mixamo": lambda s, n: f"mixamorig:{'Left' if s == 'L' else 'Right'}{('UpLeg', 'Leg', 'Foot')[n]}",
+    "Rigify": lambda s, n: f"DEF-{('thigh', 'shin', 'foot')[n]}.{s}",
+    "MakeHuman": lambda s, n: f"{('upperleg01', 'lowerleg01', 'foot')[n]}.{s}",
+    "Character Creator": lambda s, n: f"CC_Base_{s}_{('Thigh', 'Calf', 'Foot')[n]}",
+    "VRoid": lambda s, n: f"J_Bip_{s}_{('UpperLeg', 'LowerLeg', 'Foot')[n]}",
+}
 names = {
     "Mixamo": lambda s, k, f, n: f"mixamorig:{'Left' if s == 'L' else 'Right'}Hand{f.title()}{n}",
     "Rigify": lambda s, k, f, n: f"DEF-{'' if k == 1 else 'f_'}{f}.0{n}.{s}",
@@ -168,14 +266,33 @@ for kind, name in names.items():
         for n in "123":
             for s in "LR":
                 rig.data.bones[f"{finger}_0{n}_{s.lower()}"].name = name(s, k, finger, n)
+    for s in "LR":
+        for n, old in enumerate(("thigh", "calf", "foot")):
+            rig.data.bones[f"{old}_{s.lower()}"].name = leg_names[kind](s, n)
+    rig.data.bones["pelvis"].name = "Any Name"
     bpy.context.view_layer.update()
     body.apply(rig, "head", body.turns(points(UP)) | body.hands(SHOWN))
     check_raised(rig)
+    before = rig.matrix_world @ rig.pose.bones["Any Name"].head
+    found = body.STANDING | {"thigh.L": body.between(Vector((0, -1, 0)), body.ACROSS, -body.UP, body.ACROSS)}
+    body.apply(rig, "head", body.STANDING)
+    bpy.context.view_layer.update()
+    height = min((rig.matrix_world @ rig.pose.bones[leg_names[kind](s, 2)].head).z for s in "LR")
+    body.apply(rig, "head", found | {"step.L": Vector(), "step.R": Vector((.3, -.6, 0))})
+    bpy.context.view_layer.update()
+    at = lambda n, s="L": rig.matrix_world @ rig.pose.bones[leg_names[kind](s, n)].head
+    assert near(at(1) - at(0), (0, -1, 0), 3) and near(at(2) - at(1), (0, 0, -1), 3), (kind, "legs")
+    assert abs(at(2, "R").z - height) < .01, (kind, "on the floor")
+    moved = rig.matrix_world @ rig.pose.bones["Any Name"].head - before
+    assert moved.x > .25 and moved.y < -.5 and abs(moved.z) < .03, (kind, "steps", moved)
     bpy.data.armatures.remove(rig.data)
 
 # --- what the phone may send
+assert live.parse_frame({"b": {}, "p": [1.0] * 56, "l": [1.0] * 32, "r": [1.0] * 7})[2] == (([1.0] * 56, [1.0] * 32, [1.0] * 7), {})
+assert live.parse_frame({"b": {}, "p": [1.0] * 56})[2] == (([1.0] * 56, (), None), {}), "from an app before 1.6"
 assert live.parse_frame({"b": {}, "h": {"R": SHOWN["R"]}})[2] == (None, {"R": SHOWN["R"]}) and live.parse_frame({"b": {}})[2] is None
-for bad in (*({"b": {}, "h": h} for h in ({"L": [1.0] * 62}, {"L": [math.inf] * 63}, {"L": "no"}, [1])), {"b": {}, "p": [1.0] * 55}, {"b": {}, "p": [math.nan] * 56}, {"b": {}, "p": "no"}):
+for bad in (*({"b": {}, "h": h} for h in ({"L": [1.0] * 62}, {"L": [math.inf] * 63}, {"L": "no"}, [1])), {"b": {}, "p": [1.0] * 55}, {"b": {}, "p": [math.nan] * 56}, {"b": {}, "p": "no"},
+            {"b": {}, "p": [1.0] * 56, "l": [1.0] * 31}, {"b": {}, "p": [1.0] * 56, "l": [math.inf] * 32}, {"b": {}, "r": [1.0] * 3}, {"b": {}, "r": "no"}):
     try:
         live.parse_frame(bad)
         raise SystemExit(f"accepted {bad}")
@@ -191,10 +308,12 @@ live.time = SimpleNamespace(perf_counter=lambda: 50 + now[0], monotonic=time.mon
 face_matrix = [1.0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
 
-def send(seconds, jaw, pose=None, hands=None):
+def send(seconds, jaw, pose=None, hands=None, low=None, x=0, away=3):
+    """jaw None: no face in the picture. low: the legs"""
     now[0] = seconds
-    data = {"b": {"jawOpen": jaw}, "m": face_matrix, "clock": CLOCK + seconds}
-    server.accept(data | ({"p": points(pose)} if pose else {}) | ({"h": hands} if hands else {}))
+    data = {"b": {}, "clock": CLOCK + seconds} | ({"b": {"jawOpen": jaw}, "m": face_matrix} if jaw is not None else {})
+    data |= {"p": points(pose), **({"l": low, "r": placed(points(pose), low, x, away)} if low else {})} if pose else {}
+    server.accept(data | ({"h": hands} if hands else {}))
 
 
 def tick(times=1):
@@ -325,7 +444,44 @@ assert bent() < 5, bent()
 scene.frame_set(8)
 check_raised(props.head)
 assert bpy.ops.face_live.take_remove() == {"FINISHED"} and props.take == second
+
+# --- legs live: steps count from the first picture with legs, and legs that leave the picture stand again
+body.DEPTH = dict.fromkeys(body.DEPTH, (1, 0))
+pelvis = props.head.pose.bones["pelvis"]
+size = (pelvis.bone.head_local.z - min(props.head.data.bones[b].head_local.z for b in ("foot_l", "ball_l"))) / body.TALL
+place = lambda: props.head.matrix_world.to_3x3() @ (pelvis.bone.matrix_local.to_3x3() @ pelvis.location) / size  # meters of the person
+STAND, RAISE = legs(STRAIGHT), legs(FORWARD_LEG, [(-x, y, z) for x, y, z in STRAIGHT])
+send(40, 0, T_POSE, low=STAND, x=.2)
+tick()
+assert place().length < .02, place()
+send(40.1, 0, T_POSE, low=RAISE, x=.5, away=2)
+tick()
+assert near(direction("thigh_l"), (0, -1, 0), 3) and abs(place().x - .3) < .05 and abs(place().y + 1) < .1, place()
+send(40.9, 0, T_POSE)
+tick()
+assert near(direction("thigh_l"), (0, 0, -1), 6) and abs(place().x - .3) < .05, "stands where the person was"
+
+# --- a take with legs, where the face is away for a moment and the legs come late
+server.accept({"cmd": "record"})
+tick()
+for i in range(25):
+    t = i / 12
+    look = .8 if i < 10 else .2 if i > 14 else None
+    send(50 + t, look, T_POSE, low=(RAISE if i > 18 else STAND) if i > 11 else None, x=.2, away=3 - max(i - 18, 0) / 6)
+tick()
+server.accept({"cmd": "record"})
+tick()
+jaw = props.face.data.shape_keys.key_blocks["jawOpen"]
+start = scene.frame_preview_start
+curve = [(scene.frame_set(start + 2 * i), round(jaw.value, 3), direction("thigh_l"), place())[1:] for i in range(25)]
+assert curve[9][0] == .8 and .3 < curve[12][0] < .7 and curve[15][0] == .2, ("no closed mouth while the face is away", [c[0] for c in curve])
+assert near(curve[0][1], (0, 0, -1), 6) and near(curve[24][1], (0, -1, 0), 3), "standing, then the leg is up"
+assert curve[0][2].length < .02 and abs(curve[24][2].y + 1) < .12, (curve[0][2], curve[24][2])
+frames, neutral = face_live.load_take(props.take)
+assert any(len(turns.get("step.L", ())) == 3 for _, _, turns in frames)
+assert bpy.ops.face_live.take_remove() == {"FINISHED"} and props.take == second
 assert bpy.ops.face_live.live() == {"FINISHED"} and not State.server
+body.DEPTH = measured
 
 # --- Claude's tools
 answer = remote.call("sample", {"character": "man"})["result"]

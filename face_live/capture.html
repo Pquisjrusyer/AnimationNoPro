@@ -31,7 +31,7 @@
   <button id="process" hidden>Process whole video</button>
 </nav>
 <nav>
-  <button id="body" disabled title="Stand back until shoulders and hands are in the picture">Body and hands: off</button>
+  <button id="body" disabled title="Stand back until shoulders and hands are in the picture, for the legs until the feet are in it">Body and hands: off</button>
   <button id="teach" disabled title="Captures cheeks, nose, jaw, tongue and brows much better">Teach your face</button>
 </nav>
 <input id="picker" type="file" accept="video/*" hidden>
@@ -61,7 +61,7 @@ function tick() {
   lastTime = video.currentTime; stop = false;
   const now = performance.now(), frame = tracker.detect(now - lastTick);
   lastTick = now;
-  if (!frame) {
+  if (!frame || fileMode && !frame.m) {
     if (fileMode) stop = true;  // keep sweeping this still picture
     return say("Looking for a face... Drag a box around it to find it faster.");
   }
@@ -196,9 +196,8 @@ view.onpointerup = () => {
   from = tracker.drag = null;
 };
 
-$("camera").onclick = () => open(() => navigator.mediaDevices.getUserMedia({
-  video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
-}), false);
+const cameraSize = body => ({ facingMode: "user", width: { ideal: body ? 1280 : 640 }, height: { ideal: body ? 720 : 480 }, frameRate: { ideal: 60 } });
+$("camera").onclick = () => open(() => navigator.mediaDevices.getUserMedia({ video: cameraSize(tracker.body) }), false);
 $("window").hidden = !navigator.mediaDevices?.getDisplayMedia;
 $("window").onclick = () => open(() => navigator.mediaDevices.getDisplayMedia({
   video: { displaySurface: "window", frameRate: { ideal: 30 } }, audio: false,
@@ -213,7 +212,11 @@ $("teach").onclick = () => { lessons.show(); $("lessons").hidden = false; };
 $("play").onclick = () => post({ cmd: "play" }).catch(error => say(error.message));
 async function useBody(on) {
   $("body").disabled = true;
-  try { await tracker.setBody(on, say); say(""); } catch (error) { say(error.message); }
+  try {
+    await tracker.setBody(on, say); say("");
+    // From far away the face is small, so it needs more pixels. Not every camera can.
+    if (!fileMode) await video.srcObject?.getVideoTracks()[0]?.applyConstraints(cameraSize(on)).catch(() => {});
+  } catch (error) { say(error.message); }
   $("body").textContent = `Body and hands: ${tracker.body ? "on" : "off"}`;
   $("body").disabled = false; stop = true;
 }

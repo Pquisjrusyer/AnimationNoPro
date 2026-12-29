@@ -1,22 +1,22 @@
 # Face Live
 
-Motion capture of face, head, shoulders, arms, hands and fingers for Blender 4.5 and later (tested on 5.0.1, 5.2 and 5.3), with its own Android app and two ready characters.
+Motion capture of face, head, body, arms, hands, fingers, legs and feet for Blender 4.5 and later (tested on 5.0.1, 5.2 and 5.3), with its own Android app and two ready characters.
 
 ## Install, update, uninstall
-- **Install:** download the `face_live` zip of the [latest release](https://github.com/Pquisjrusyer/BlenderAddon-Facemocap/releases/latest), then Preferences > Get Extensions > Install from Disk. The **Face Live** panel is in the 3D View sidebar (N key).
-- **Android app:** download [face_live.apk](https://github.com/Pquisjrusyer/BlenderAddon-Facemocap/releases/latest/download/face_live.apk) on the phone, open it and allow the installation. Or get it from Blender by QR code, see below.
+- **Install:** download the `face_live` zip of the [latest release](https://github.com/Pquisjrusyer/AnimationNoPro/releases/latest), then Preferences > Get Extensions > Install from Disk. The **Face Live** panel is in the 3D View sidebar (N key).
+- **Android app:** download [face_live.apk](https://github.com/Pquisjrusyer/AnimationNoPro/releases/latest/download/face_live.apk) on the phone, open it and allow the installation. Or get it from Blender by QR code, see below.
 - **Update:** when a newer version is on GitHub, an **Update** button appears at the top of the panel. **Check for Updates** is at the bottom. Both need Preferences > System > Network > Allow Online Access. Live stops, the scene and its takes stay. The add-on looks once when Blender starts. The phone app has its own button, see below.
 - **Uninstall:** Preferences > Get Extensions > Installed > Face Live > arrow on the right > Uninstall. The Add-ons tab only switches extensions on and off.
 
 ## Quick start with a sample character
 1. In the **Face Live** panel press **Sample Man** or **Sample Woman**.
 2. Press **Android App (Wi-Fi)** and connect the phone (see below). The character now moves with your face and head.
-3. In the app turn on **Body** for arms, hands and fingers and **Voice** to record your voice. Press **Teach** once, so that cheeks, nose, jaw and tongue are captured too (see below). Look relaxed into the camera and press **Neutral**.
+3. In the app turn on **Body** for the whole body, arms, hands and fingers and **Voice** to record your voice. Press **Teach** once, so that cheeks, nose, jaw and tongue are captured too (see below). Look relaxed into the camera and press **Neutral**. With Body on a countdown gives you time to step back: stand straight, with your feet in the picture.
 4. Press the red button, act, press it again. The take plays at once, over and over, with your voice. **Back to live** in the app or in Blender returns to the live face.
 5. Every recording is kept in the list under **Takes**: click to choose, double-click to rename, the trash button deletes. **Export Video** saves the chosen take as MP4 with its voice, seen the way the 3D View shows it.
 
 ## Workflow with your own model
-1. **Model:** choose the face mesh (facing -Y), and the eyes, lower teeth and tongue if they are separate objects. For head rotation choose the head object, or the armature and its head bone. With an armature, **Move Body** also moves neck and spine with the head, and shoulders, arms, hands and fingers with the camera. It knows the bone names of Unreal, Mixamo, Rigify, MakeHuman, Character Creator and VRoid rigs. Bones driven by a control rig do not follow; use the deform armature.
+1. **Model:** choose the face mesh (facing -Y), and the eyes, lower teeth and tongue if they are separate objects. For head rotation choose the head object, or the armature and its head bone. With an armature, **Move Body** also moves neck and spine with the head, and shoulders, arms, hands, fingers, hips, legs and feet with the camera. It knows the bone names of Unreal, Mixamo, Rigify, MakeHuman, Character Creator and VRoid rigs. Bones driven by a control rig do not follow; use the deform armature.
 2. **Shape Keys or Bone Poses:** Place Landmarks, then Generate 52 Shape Keys, or Generate 52 Bone Poses when the face only has bones. Skip this when the model already has ARKit shape keys. Sections 2 and 3 are folded at first; click their titles.
 3. **Expressions:** choose an expression, move the handles, Save. On a bone face: Show Pose, move the bones, Save Pose. The + button adds expressions beyond the 52, also correctives that follow two channels together.
 4. **Capture:** from a video file, a webcam, the RGB MoCap window, a phone or a Live Link Face CSV.
@@ -35,8 +35,22 @@ The detector alone sees jaw, smile, pucker and blinks well, brows and lips only 
 
 In a test with the two sample characters acting freely, how well 43 values followed the truth rose from 0.34 to 0.70 (1 is perfect), and false movement fell from 0.07 to 0.02. After the light changed and Neutral was pressed it was 0.56. Mouth corners down, lips pressed, looking down and jaw forward stay the weakest. Real faces were not measured.
 
+## Body, legs and walking
+Put the phone upright on something steady, at hip to chest height, and stand back until your feet are in the picture. Face the camera, stand straight and press **Neutral**: this tells Face Live how the camera is tilted and where you stand. From then on trunk, hips, legs and feet follow you, and the character walks where you walk. When knees or feet leave the picture, the legs stand still and the trunk no longer bows; shoulders and arms go on. In a selfie only shoulders, arms and hands are captured.
+
+Tested with films of both sample characters, for which the true pose is known, standing 3.3 m away. Mean error in degrees after Neutral:
+
+| | man | woman, camera tilted by 10 degrees |
+|---|---|---|
+| hips, shoulders | 6, 5 | 6, 7 |
+| trunk | 9 | 7 |
+| thighs, shins, feet | 11, 10, 9 | 8, 9, 7 |
+| upper arms, forearms | 15, 17 | 14, 15 |
+
+The place on the floor was off by 11 cm on average. Standing, leaning and stepping aside are the most exact. Less exact: a leg kicked towards the camera (up to 64 degrees off), deep squats (thighs 13 to 22 degrees and the place up to 31 cm off on average), and everything while you stand sideways, because one arm and one leg are hidden. Deep bows come out too shallow. The person was not a real one, and jumping was only tried with made-up numbers.
+
 ## Arms, hands and fingers
-Stand back until shoulders and hands are in the picture. One camera cannot measure depth well: in a test with known poses the arms were off by 10 to 17 degrees on average, and by up to 40 while they pointed at the camera. Hands were off by 25 degrees and fingers by 20 to 28 degrees on average. Palm, back and every single finger are told apart; a fist looks a little too open, the thumb is the least exact, and a hand seen from its edge can flip for a moment. Bending forward is not captured. Keep both elbows and wrists in the picture: a hand without its arm is ignored, a hand that is hidden for half a second relaxes, and arms that leave the picture hang down. With Body on the phone has more to do and sends about half as many frames per second, so leave it off when you only need the face.
+Stand back until shoulders and hands are in the picture. One camera cannot measure depth well: in a test with known poses the arms were off by 10 to 17 degrees on average, and by up to 40 while they pointed at the camera. Hands were off by 25 degrees and fingers by 20 to 28 degrees on average. Palm, back and every single finger are told apart; a fist looks a little too open, the thumb is the least exact, and a hand seen from its edge can flip for a moment. Bending forward is only captured while the legs are in the picture. Keep both elbows and wrists in the picture: a hand without its arm is ignored, a hand that is hidden for half a second relaxes, and arms that leave the picture hang down. With Body on the phone has more to do and sends about half as many frames per second, so leave it off when you only need the face.
 
 ## Android app
 Phone and computer must be in the same Wi-Fi network.

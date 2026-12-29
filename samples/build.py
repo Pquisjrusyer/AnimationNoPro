@@ -26,15 +26,16 @@ PARTS = {
     "Teeth": "teeth/teeth_base/teeth_base",
     "Tongue": "tongue/tongue01/tongue01",
     "Hair": "hair/short02/short02" if MAN else "hair/ponytail01/ponytail01",
-    "Clothes": "clothes/male_casualsuit01/male_casualsuit01" if MAN else "clothes/female_elegantsuit01/female_elegantsuit01",
+    "Clothes": "clothes/male_casualsuit01/male_casualsuit01" if MAN else "clothes/female_casualsuit01/female_casualsuit01",
+    "Shoes": "clothes/shoes04/shoes04" if MAN else "clothes/shoes05/shoes05",
 }
 SKIN = "skins/young_asian_male/young_asian_male" if MAN else "skins/young_asian_female/young_asian_female"
 # texture size, roughness, see-through
 LOOK = {
     "Skin": (2048, .5, False), "Eyes": (512, .1, True), "Eyebrows": (512, .8, True), "Eyelashes": (512, .8, True),
     "Teeth": (512, .25, False), "Tongue": (512, .35, False), "Hair": (1024, .55, True), "Clothes": (1024, .85, False),
+    "Shoes": (512, .6, False),
 }
-LOWER = {"Root", "pelvis", "spine_01"} | {f"{n}_{s}" for n in ("thigh", "calf", "foot", "ball") for s in "lr"}
 
 
 def picture(path, size, data=False):
@@ -109,24 +110,15 @@ macro.update(gender=float(MAN), age=.5, muscle=.6 if MAN else .5, weight=.5, hei
 body = HumanService.create_human(macro_detail_dict=macro)
 rig = HumanService.add_builtin_rig(body, "game_engine")
 parts = {
-    kind: HumanService.add_mhclo_asset(str(DATA / f"{path}.mhclo"), body, asset_type=kind, subdiv_levels=0)
+    kind: HumanService.add_mhclo_asset(str(DATA / f"{path}.mhclo"), body, asset_type="Clothes" if kind == "Shoes" else kind, subdiv_levels=0)
     for kind, path in PARTS.items()
 }
 TargetService.bake_targets(body)
 FaceService.load_targets(body, load_microsoft_visemes=False, load_arkit_faceunits=True)
 FaceService.interpolate_targets(body)
 
-waist = rig.data.bones["thigh_l"].head_local.z - .04
 bones = {b.name for b in rig.data.bones}
-
-
-def below(v, groups):
-    groups = {n: w for n, w in groups.items() if n in bones}
-    return v.co.z < waist and (not groups or max(groups, key=groups.get) in LOWER)
-
-
-remove_vertices(body, lambda v, g: "body" not in g or any(n.startswith("Delete.") for n in g) or below(v, g))
-remove_vertices(parts["Clothes"], below)
+remove_vertices(body, lambda v, g: "body" not in g or any(n.startswith("Delete.") for n in g))  # what the clothes hide
 
 for part, obj in {"Skin": body, **parts}.items():
     if part == "Eyes":
@@ -141,17 +133,6 @@ for part, obj in {"Skin": body, **parts}.items():
         obj.modifiers.remove(modifier)
     for group in [g for g in obj.vertex_groups if g.name not in bones]:
         obj.vertex_groups.remove(group)
-    # The legs are gone, so the hips carry what they carried.
-    legs = [obj.vertex_groups[n] for n in LOWER - {"pelvis", "spine_01"} if n in obj.vertex_groups]
-    if legs:
-        hips = obj.vertex_groups.get("pelvis") or obj.vertex_groups.new(name="pelvis")
-        at = {g.index for g in legs}
-        for v in obj.data.vertices:
-            weight = sum(g.weight for g in v.groups if g.group in at)
-            if weight:
-                hips.add([v.index], weight, "ADD")
-        for group in legs:
-            obj.vertex_groups.remove(group)
 
 # One mesh carries every expression, so the add-on needs only one object. Hair and clothes stay apart: they can be hidden.
 bpy.ops.object.select_all(action="DESELECT")
@@ -159,22 +140,18 @@ for obj in (body, *(parts[n] for n in ("Eyes", "Eyebrows", "Eyelashes", "Teeth",
     obj.select_set(True)
 bpy.context.view_layer.objects.active = body
 bpy.ops.object.join()
-for obj in (parts["Hair"], parts["Clothes"]):
+for obj in (parts["Hair"], parts["Clothes"], parts["Shoes"]):
     if obj.data.shape_keys:
         obj.shape_key_clear()
 
 bpy.ops.object.select_all(action="DESELECT")
 bpy.context.view_layer.objects.active = rig
 rig.select_set(True)
-bpy.ops.object.mode_set(mode="EDIT")
-for name in LOWER - {"Root", "pelvis", "spine_01"}:
-    rig.data.edit_bones.remove(rig.data.edit_bones[name])
-bpy.ops.object.mode_set(mode="OBJECT")
 for bone in rig.pose.bones:
     bone.rotation_mode = "QUATERNION"
 
 collection = bpy.data.collections.new(NAME)
-for obj, name in ((body, NAME), (rig, NAME + " Rig"), (parts["Hair"], NAME + " Hair"), (parts["Clothes"], NAME + " Clothes")):
+for obj, name in ((body, NAME), (rig, NAME + " Rig"), *((parts[n], f"{NAME} {n}") for n in ("Hair", "Clothes", "Shoes"))):
     obj.name = obj.data.name = name
     for old in list(obj.users_collection):
         old.objects.unlink(obj)

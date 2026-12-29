@@ -367,7 +367,8 @@ function closeCamera() { video.srcObject?.getTracks().forEach(t => t.stop()); vi
 async function camera(side) {
   closeCamera();
   video.removeAttribute("src");
-  const size = side === "user" || mode === "live" && !scanning ? { width: { ideal: 640 }, height: { ideal: 480 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
+  // From far away the face is small, so with the body it needs more pixels.
+  const size = (side === "user" || mode === "live") && !scanning && !saved.body ? { width: { ideal: 640 }, height: { ideal: 480 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
   video.srcObject = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: side, frameRate: { ideal: 60 }, ...size } });
   await video.play();
   view.classList.toggle("mirror", side === "user");
@@ -404,10 +405,10 @@ function tick() {
   still = video.currentTime;
   const now = performance.now(), frame = tracker.detect(now - lastTick);
   lastTick = now;
-  if (!frame) { if (mode === "file") still = -1; return lost(true); }  // keep sweeping a still picture
+  if (!frame || mode === "file" && !frame.m) { if (mode === "file") still = -1; return lost(true); }  // keep sweeping a still picture
   lost(false);
   frames++;
-  if (saved.bars) bars.forEach(show => show(frame.b));
+  if (saved.bars && frame.m) bars.forEach(show => show(frame.b));
   if (saved.link && inFlight < 3) {  // a slow link drops frames instead of adding delay
     inFlight++;
     send({ ...frame, clock: performance.timeOrigin / 1000 + now / 1000 }).then(() => { sent++; }, () => {}).finally(() => { inFlight--; });
@@ -446,27 +447,39 @@ function clock() {
 setInterval(clock, 200);
 const command = cmd => send({ cmd }).catch(error => note(error.message, 5));
 let counting = 0;
+// Time to step back. Returns false when a button was pressed meanwhile, which stops the countdown.
+async function countdown() {
+  const mine = counting = Math.random();
+  $("count").hidden = false;
+  for (let left = saved.wait; left; left--) {
+    $("count").textContent = left;
+    await pause(1000);
+    if (counting !== mine) return false;
+  }
+  counting = 0; $("count").hidden = true;
+  return true;
+}
+function stopCountdown() {
+  const was = counting;
+  counting = 0; $("count").hidden = true;
+  return was;
+}
 $("rec").onclick = async () => {
-  if (counting) { counting = 0; $("count").hidden = true; return; }
+  if (stopCountdown()) return;
   if (!online) return note("Connect to Blender first.", 4);
   mic?.context.resume();
-  if (!recording && saved.wait) {
-    const mine = counting = Math.random();
-    $("count").hidden = false;
-    for (let left = saved.wait; left; left--) {
-      $("count").textContent = left;
-      await pause(1000);
-      if (counting !== mine) return;
-    }
-    counting = 0; $("count").hidden = true;
-  }
+  if (!recording && !await countdown()) return;
   $("rec").disabled = true;  // Blender switches a moment later: no double press
   await command("record");
   await pause(400);
   $("rec").disabled = false;
 };
 const neutral = () => tracker.learner.settle().then(() => send({ cmd: "neutral" })).then(() => note("Neutral pose set", 3), error => note(error.message, 5));
-$("neutral").onclick = $("still").onclick = neutral;
+$("still").onclick = neutral;
+$("neutral").onclick = async () => {
+  if (stopCountdown()) return;
+  if (!saved.body || await countdown()) neutral();  // the body has to be in the picture, far from the button
+};
 
 // --- shoulders, arms and hands
 const pressed = (id, on) => { $(id).classList.toggle("on", on); $(id).setAttribute("aria-pressed", on); };
@@ -474,10 +487,11 @@ $("body").onclick = async () => {
   $("body").disabled = true;
   try {
     await tracker.setBody(!tracker.body, note);
-    note(tracker.body ? "Stand back until your shoulders and hands are in the picture." : "", 5);
+    note(tracker.body ? "Stand back until shoulders and hands are in the picture, for the legs until your feet are in it." : "", 6);
   } catch (error) { note(error.message, 5); }
   $("body").disabled = false;
   saved.body = tracker.body; apply();
+  await camera(facing).catch(error => note(error.message, 5));
 };
 
 // --- voice: the microphone runs while Voice is on, only recordings leave the phone

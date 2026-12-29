@@ -35,13 +35,14 @@ class State:
     app = None  # phone.PhoneServer, while the Face Live app may connect
     pictures = None  # previews collection with the QR code for the app
     sequence = 0  # frames received
-    # "turns" are {"head": rotation, and the joints named in body.py}
+    # "turns" are {"head": rotation, the joints named in body.py, and "step.L", "step.R": where the ankles are}
     raw = ({}, {})  # last unprocessed (values, turns)
-    facing = {}  # last seen turns of head and chest, which do not come with every frame
+    facing = {}  # last seen turns the neutral pose needs, which do not come with every frame
     neutral = ({}, {})
     smooth = None  # last applied (values, turns)
     take = None  # [(time, values, turns)], unprocessed, while recording
     posed = 0.0  # when the phone last saw the body
+    stood = 0.0  # when it last saw the legs
     recorded = None  # (name of the take, its first and last time), waiting for its sound
     playing = False  # a take plays on the model, so live frames are not shown
     sound = ""  # name of the one that belongs to the video being processed
@@ -87,7 +88,7 @@ def channel_map(props):
 
 def read_turns(matrix, pose):
     points, hands = pose or (None, {})
-    turns = (body.turns(points) if points else {}) | body.hands(hands)
+    turns = (body.turns(*points) if points else {}) | body.hands(hands)
     if matrix:
         turns["head"] = head_rotation(matrix)
     return turns
@@ -110,25 +111,42 @@ def normalized(props, values, turns, neutral):
 def blend(old, new, keep):
     """Exponential smoothing step between two (values, turns) frames."""
     values = {n: old[0].get(n, v) * keep + v * (1.0 - keep) for n, v in new[0].items()}
-    turns = {n: old[1][n].slerp(q, 1.0 - keep) if n in old[1] else q for n, q in new[1].items()}
+    turns = {n: body.mix(old[1][n], q, 1.0 - keep) if n in old[1] else q for n, q in new[1].items()}
     return values, old[1] | turns
 
 
-AWAY = 0.5  # seconds after which a hand that is not seen follows its arm
+AWAY = 0.5  # seconds after which a hand that is not seen follows its arm, and legs that are not seen stand
+
+
+def gaps(seen, count):
+    """[(sighting before or None, sighting after or None, the rows between them)]"""
+    return [
+        (a, b, range(0 if a is None else a + 1, count if b is None else b)) for a, b in zip([None, *seen], [*seen, None])
+    ]
 
 
 def fill_gaps(times, rows):
-    """The phone looks at body and hands in turns, and less often than at the face."""
+    """The phone looks at body and hands in turns, and less often than at the face. While somebody bows, the face is missing."""
+    for a, b, between in gaps([i for i, (values, _) in enumerate(rows) if values], len(rows)):
+        if a is not None or b is not None:
+            old, new = (rows[a if a is not None else b][0], rows[b if b is not None else a][0])
+            for i in between:
+                part = 0 if a is None or b is None else (times[i] - times[a]) / (times[b] - times[a])
+                rows[i] = {n: v + (new.get(n, v) - v) * part for n, v in old.items()}, rows[i][1]
     for name in {n for _, turns in rows for n in turns} - {"head"}:
-        seen = [i for i, (_, turns) in enumerate(rows) if name in turns]
-        for a, b in zip([None, *seen], [*seen, None]):
-            first, last = 0 if a is None else a, len(rows) - 1 if b is None else b
-            arm = name == "chest" or "arm" in name
-            if times[last] - times[first] < AWAY or (arm and a is not None and b is not None):
-                start, end = rows[b if a is None else a][1][name], rows[a if b is None else b][1][name]
-                for i in range(first, last + 1):
-                    if name not in rows[i][1]:
-                        rows[i][1][name] = start.slerp(end, (i - first) / (last - first))
+        limb = name == "chest" or "arm" in name or "step" in name or name in body.STANDING
+        for a, b, between in gaps([i for i, (_, turns) in enumerate(rows) if name in turns], len(rows)):
+            inside = a is not None and b is not None
+            start, end = rows[b if a is None else a][1][name], rows[a if b is None else b][1][name]
+            short = between and times[between[-1] + (b is not None)] - times[between[0] - (a is not None)] < AWAY
+            for i in between:
+                if inside and (limb or short):
+                    rows[i][1][name] = body.mix(start, end, (times[i] - times[a]) / (times[b] - times[a]))
+                elif short or "step" in name:
+                    rows[i][1][name] = start
+                elif name in body.STANDING:  # before the legs come into the picture and after they left it
+                    apart = abs(times[i] - times[b if a is None else a])
+                    rows[i][1][name] = body.mix(start, body.STANDING[name], min(apart / AWAY, 1.0))
     for _, turns in rows:
         for side in "LR":
             if "forearm." + side in turns and "hand." + side not in turns:
@@ -288,7 +306,7 @@ def bake(props, take, fps, start):
         for key, names in used:
             bake_curve(key, "value", -1, frames, [key_value(names, v) or 0.0 for _, v, _ in take], props.reduce)
             count += 1
-    turned = solve_turns(props, frames, [turns for _, _, turns in take])
+    turned, places = solve_turns(props, frames, [turns for _, _, turns in take])
     posed = any(name in values for name in bones.load(props.head) for _, values, _ in take)
     if posed or turned:
         copy_action(props.head)
@@ -307,23 +325,28 @@ def bake(props, take, fps, start):
             prop = "rotation_quaternion" if quaternion else "rotation_euler"
             bake_curve(target, prop, axis, [f for f, _ in keys], column, props.reduce)
             count += 1
+    for bone, keys in places:
+        for axis, column in enumerate(zip(*(spot for _, spot in keys))):
+            bake_curve(bone, "location", axis, [f for f, _ in keys], column, props.reduce)
+            count += 1
     return count
 
 
 def solve_turns(props, frames, rows):
-    """[(object or pose bone, [(frame, its rotation)])]"""
-    out = {}
+    """[(object or pose bone, [(frame, its rotation)])], and the same with the location of the hips"""
+    out, places = {}, {}
     if moves_body(props):
         joints = body.find(props.head, props.head_bone)
         aligned = body.to_t_pose(props.head, joints)
         for frame, turns in zip(frames, rows):
-            for name, q in body.solve(props.head, joints, turns, aligned).items():
-                out.setdefault(name, (props.head.pose.bones[name], []))[1].append((frame, q))
+            for found, kept in zip(body.solve(props.head, joints, turns, aligned), (out, places)):
+                for name, value in found.items():
+                    kept.setdefault(name, (props.head.pose.bones[name], []))[1].append((frame, value))
     elif head_target(props):
         keys = [(frame, head_turn(props, turns["head"])) for frame, turns in zip(frames, rows) if "head" in turns]
         if keys:
             out["head"] = head_target(props), keys
-    return list(out.values())
+    return list(out.values()), list(places.values())
 
 
 def bake_bones(props, rows, frames):
@@ -372,7 +395,8 @@ def store_take(frames, neutral):
 def load_take(text):
     rows = [json.loads(line.body) for line in text.lines if line.body]
     # Takes made before version 0.5 only have the rotation of the head, as a list.
-    unpack = lambda q: {n: Quaternion(v) for n, v in (q if isinstance(q, dict) else {"head": q} if q else {}).items()}
+    read = lambda v: Vector(v) if len(v) == 3 else Quaternion(v)
+    unpack = lambda q: {n: read(v) for n, v in (q if isinstance(q, dict) else {"head": q} if q else {}).items()}
     (values, turns), *frames = rows
     return [(t, v, unpack(q)) for t, v, q in frames], (values, unpack(turns))
 
@@ -381,6 +405,8 @@ def retarget(scene, text):
     """Bake a stored take on the current model with the current settings, starting at the current frame."""
     props = scene.face_live
     frames, neutral = load_take(text)
+    if "step.L" not in neutral[1]:  # without a neutral pose the character starts where it stands
+        neutral[1].update(next((body.only_steps(turns) for _, _, turns in frames if "step.L" in turns), {}))
     rows = [normalized(props, values, turns, neutral) for _, values, turns in frames]
     fill_gaps([t for t, _, _ in frames], rows)
     # Forward then backward, so smoothing does not delay the motion.
@@ -535,12 +561,19 @@ def tick():
     fresh = [server.frames.popleft() for _ in range(len(server.frames))]
     for arrived, values, matrix, pose in fresh:
         State.raw = (values, read_turns(matrix, pose))
-        State.facing |= {n: q for n, q in State.raw[1].items() if n in ("head", "chest")}
+        State.facing |= {n: q for n, q in State.raw[1].items() if n in body.KEPT}
+        if "step.L" in State.raw[1] and "step.L" not in State.neutral[1]:  # without a neutral pose it starts where it stands
+            State.neutral[1].update(body.only_steps(State.raw[1]))
         frame = normalized(props, *State.raw, State.neutral)
         if pose and pose[0]:
             State.posed = arrived
         elif State.posed and arrived - State.posed > 1:
             frame = frame[0], body.RELAXED | frame[1]
+        if "hips" in frame[1]:
+            State.stood = arrived
+        elif State.stood and arrived - State.stood > AWAY:
+            State.facing = {n: q for n, q in State.facing.items() if n in ("head", "chest")}
+            frame = frame[0], body.STANDING | frame[1]
         for side in "LR":
             known = (State.smooth[1] if State.smooth else {}) | frame[1]
             if "hand." + side in frame[1]:
@@ -560,7 +593,7 @@ def tick():
     while server.commands:
         command = server.commands.popleft()
         if command == "neutral":
-            State.neutral = State.raw[0], dict(State.facing)
+            State.neutral = State.raw[0] or State.neutral[0], dict(State.facing)
             State.message = "Neutral pose set"
         elif command == "play":
             if State.playing or (props.take and State.take is None):
@@ -608,7 +641,7 @@ def start_live(port):
     State.sequence, State.raw, State.neutral = 0, ({}, {}), ({}, {})
     State.smooth, State.take, State.rest = None, None, {}
     State.facing = {}
-    State.posed, State.held, State.recorded, State.playing, State.sound = 0.0, {}, None, False, ""
+    State.posed, State.stood, State.held, State.recorded, State.playing, State.sound = 0.0, 0.0, {}, None, False, ""
     State.message = "Waiting for frames"
     bpy.app.timers.register(tick, persistent=True)
 
@@ -1805,8 +1838,8 @@ class FaceLiveProps(bpy.types.PropertyGroup):
     head: PointerProperty(name="Head", type=bpy.types.Object, description="Object or armature that receives the head rotation. An armature can also carry the expressions")
     head_bone: StringProperty(name="Head Bone", description="Bones below this one count as face bones")
     body: BoolProperty(
-        name="Move Body", description="Neck and spine follow the head. Shoulders, arms, hands and fingers follow the phone "
-        "while Body is on in the app. Leave it off when other motion capture moves the body",
+        name="Move Body", description="Neck and spine follow the head. Shoulders, arms, hands, fingers and, when the feet are in "
+        "the picture, hips and legs follow the phone while Body is on in the app. Leave it off when other motion capture moves the body",
     )
     gain: FloatProperty(name="Gain", default=1.0, min=0.1, max=3.0)
     smoothing: FloatProperty(name="Smoothing", default=0.3, min=0.0, max=0.95)
