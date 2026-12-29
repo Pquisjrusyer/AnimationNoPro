@@ -52,15 +52,32 @@ It works best with a standing human in A or T pose, arms and fingers apart. Meas
 
 The capture page needs Chrome or Edge. The page and the Android app download the MediaPipe face detector (13 MB) once, and the body and hand detectors (14 MB) when Body is first turned on, and then work without internet. Pictures stay on the device; only expression values, joint positions of body and hands and, with Voice on, the sound of recordings are sent to Blender.
 
+## Detailed face
+The detector finds 478 points on the face well, but the expressions it makes of them are weak: brows, wide eyes and lips move only a little, and some move by themselves. So AnimationNoPro reads the expressions from the points itself. It compares every picture with your relaxed face:
+
+- Look relaxed and press **Neutral** once. Until then it takes the calmest pictures for the relaxed face, and a video is first searched for them.
+- **Settings > Advanced > Detailed face** in the app and **Detailed face** on the capture page switch it off. Then you get the values of the detector as before version 0.15. Press Neutral after a change.
+- It works together with **Fit the tracking** and with **Teach**: what you teach comes first.
+
+It was taught with made-up people whose expressions are known, and measured on those it had not learned from, with turned heads, weak and mixed expressions:
+
+| | 41 MakeHuman people | 19 people of Google's head model |
+|---|---|---|
+| a strong expression reads as (1 is right), before and now | 0.19, 0.37 | 0.25, 0.41 |
+| false movement, all 44 expressions together, before and now | 0.90, 0.53 | 1.02, 0.60 |
+| the strongest expression is the right one, before and now | 42 %, 62 % | 45 %, 63 % |
+
+Blinks, open jaw, smile, closed lips, funnel and mouth to the side are read best (0.7 to 0.9), brows and upper lip about half. A kiss reads a little weaker than before, but no longer appears by itself. Real faces were not measured. Each frame takes 2 to 4 ms longer on a computer.
+
 ## Teach your face
-The detector alone sees jaw, smile, pucker and blinks well, brows and lips only a little, and cheeks, nose, sideways jaw and tongue not at all. It can learn them from you: press **Teach** in the app (**Teach your face** on the capture page), then **Start**, and copy the 29 pictures as strongly as you can. It takes 90 seconds.
+Cheeks, nose, lower lip, tongue and a jaw pushed forward or sideways are hardly seen without teaching, and all other expressions get more exact with it. Press **Teach** in the app (**Teach your face** on the capture page), then **Start**, and copy the 29 pictures as strongly as you can. It takes 90 seconds.
 
 - A green mark means learned. An orange **!** means that it looked too much like your other faces: press that picture and do it stronger. Until then it moves less exactly.
 - Left and right may be mixed up, the app notices.
 - The device remembers your face. In other light press **Neutral** again; when that is not enough, teach again. Another person has to **Start over**.
 - A video starts with nothing learned, because it may show anyone. Move to a picture with the relaxed face and press the first lesson, then do the same for the expressions you need. More pictures of an expression make it better.
 
-In a test with the two sample characters acting freely, how well 43 values followed the truth rose from 0.34 to 0.70 (1 is perfect), and false movement fell from 0.07 to 0.02. After the light changed and Neutral was pressed it was 0.56. Mouth corners down, lips pressed, looking down and jaw forward stay the weakest. Real faces were not measured.
+In a test with the two sample characters acting freely (made before version 0.15, without the detailed face), how well 43 values followed the truth rose from 0.34 to 0.70 (1 is perfect), and false movement fell from 0.07 to 0.02. After the light changed and Neutral was pressed it was 0.56. Mouth corners down, lips pressed, looking down and jaw forward stay the weakest. Real faces were not measured.
 
 ## Fit the tracking (advanced)
 The detector expects a usual face. When yours is different and is tracked wrong, for example a mouth that sits low or eyes that are far apart, put the form on your own face: **Settings > Fit the tracking** in the app, **Fit the tracking** on the capture page.
@@ -128,12 +145,13 @@ blender -b --factory-startup --python-exit-code 1 --python test_update.py
 blender -b --factory-startup --python-exit-code 1 --python test_rig.py
 blender -b --factory-startup --python-exit-code 1 --python test_find_face.py
 node test_fit.mjs
+node test_reader.mjs
 python android/build.py android-sdk/android-15 android-sdk/android-35
 blender --command extension build --source-dir face_live --output-filepath AnimationNoPro-X.Y.Z.zip
 ```
 The folder, the extension and the Android package are still called `face_live` and `app.facelive.mocap`. Do not rename them: Blender and Android would take the next version for another program, and nobody would get updates.
 
-`android/build.py` needs a JDK, and Google's Android build-tools 35 and platform 35 unpacked in `android-sdk/`. It writes `face_live/face_live.apk`; run it after changing `android/`, `face_live/tracker.js`, `face_live/fit.js`, `face_live/lessons.js` or `face_live/lessons.webp`.
+`android/build.py` needs a JDK, and Google's Android build-tools 35 and platform 35 unpacked in `android-sdk/`. It writes `face_live/face_live.apk`; run it after changing `android/`, `face_live/tracker.js`, `face_live/fit.js`, `face_live/reader.js`, `face_live/reader.bin`, `face_live/lessons.js` or `face_live/lessons.webp`.
 
 ### Publish an update
 1. Raise `version` in `face_live/blender_manifest.toml`. The add-on compares it with the latest release.
@@ -150,7 +168,17 @@ Phones are offered the app as soon as `face_live/face_live.apk` and `face_live/f
 
 **Never publish `android/debug.keystore`** (`.gitignore` leaves it out) and keep a copy in a safe place. Phones only accept updates signed with this key: without it every phone has to uninstall the app first, and anyone who has it can sign an app that phones accept as an update.
 
+### The reader
+`face_live/reader.bin` holds what the detailed face has learned: a small network, about 650 KB. To teach it again, for example with more people, collect the files named at the top of `samples/reader/heads.py` in a folder and run:
+```
+blender -b --python-exit-code 1 --python samples/reader/heads.py -- FOLDER makehuman 0 45
+blender -b --python-exit-code 1 --python samples/reader/heads.py -- FOLDER google 100 20
+python samples/reader/serve.py FOLDER
+python samples/reader/teach.py FOLDER
+```
+The first two make pictures of people with known expressions (the first needs MPFB with its MakeHuman assets). The third opens a page in which the detector looks at them. The last one teaches, prints how well people are read that it did not learn from, and writes the file.
+
 `samples/build.py` makes `face_live/sample_man.blend` and `sample_woman.blend` with MPFB, the MakeHuman add-on for Blender. Run it only to change the characters.
 
 ## Licenses
-Add-on and app: GPL-3.0-or-later. Sample characters: made from MakeHuman assets, CC0, free to use for anything. The detectors are MediaPipe models by Google, Apache 2.0, downloaded when first used. The form in `face_live/fit.js` uses points of MediaPipe's canonical face, Apache 2.0.
+Add-on and app: GPL-3.0-or-later. Sample characters: made from MakeHuman assets, CC0, free to use for anything. The detectors are MediaPipe models by Google, Apache 2.0, downloaded when first used. The form in `face_live/fit.js` uses points of MediaPipe's canonical face, Apache 2.0. `face_live/reader.bin` was taught with pictures of heads from MakeHuman assets, CC0, and from the GNM head model by Google, Apache 2.0; neither is part of the add-on.

@@ -43,6 +43,14 @@ const average = list => list.reduce((a, b) => a + b, 0) / list.length;
 const at = (list, part) => [...list].sort((a, b) => a - b)[Math.floor(list.length * part)];
 const STORE = "/face-live-lessons";
 
+// The mesh without the turn of the head: right, up and forward from the middle between the eyes, 1 is as far as from eye to eye.
+export function unturned(points, m, out, n) {
+  const [A, B] = [points[33], points[263]], half = [0, 1, 2].map(k => (A[k] + B[k]) / 2), wide = Math.hypot(...A.map((v, k) => v - B[k]));
+  const axes = [0, 4, 8].map(k => { const long = Math.hypot(m[k], m[k + 1], m[k + 2]) * wide; return [m[k] / long, -m[k + 1] / long, -m[k + 2] / long]; });
+  for (const p of points) for (const a of axes) out[n++] = (p[0] - half[0]) * a[0] + (p[1] - half[1]) * a[1] + (p[2] - half[2]) * a[2];
+  return n;
+}
+
 // Cholesky factor of K + lift on its diagonal, then the solution for every target
 export function solve(K, pick, targets) {
   const n = pick.length, L = pick.map(i => Float64Array.from(pick, j => K[i][j]));
@@ -80,10 +88,9 @@ export class Learner {
     const x = new Float32Array(names.length + (MESH + 10) * 3 + (MESH + MOUTH) * PARTS);
     let n = 0;
     for (const name of names) x[n++] = b[name];
-    const [A, B] = [points[33], points[263]], half = [0, 1, 2].map(k => (A[k] + B[k]) / 2), wide = Math.hypot(...A.map((v, k) => v - B[k]));
-    const axes = [0, 4, 8].map(k => { const long = Math.hypot(m[k], m[k + 1], m[k + 2]) * wide; return [m[k] / long, -m[k + 1] / long, -m[k + 2] / long]; });
-    for (const p of points) for (const a of axes) x[n++] = (p[0] - half[0]) * a[0] + (p[1] - half[1]) * a[1] + (p[2] - half[2]) * a[2];
+    n = unturned(points, m, x, n);
 
+    const [A, B] = [points[33], points[263]], half = [0, 1].map(k => (A[k] + B[k]) / 2);
     const eyes = Math.hypot(B[0] - A[0], B[1] - A[1]), k = 54 / eyes, cos = k * (B[0] - A[0]) / eyes, sin = -k * (B[1] - A[1]) / eyes;
     const place = [cos, sin, -sin, cos, PATCH / 2 - cos * half[0] + sin * half[1], 44 - sin * half[0] - cos * half[1]];
     this.pen.setTransform(1, 0, 0, 1, 0, 0);

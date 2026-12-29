@@ -34,6 +34,7 @@
 <nav>
   <button id="body" disabled title="Stand back until shoulders and hands are in the picture, for the legs until the feet are in it">Body and hands: off</button>
   <button id="teach" disabled title="Captures cheeks, nose, jaw, tongue and brows much better">Teach your face</button>
+  <button id="detailed" title="Off: only what the detector itself says, as before version 0.15. Press Set neutral after a change">Detailed face: on</button>
   <button id="fitting" disabled title="Advanced, for a face that is tracked wrong: put eyes, brows, nose, mouth, jaw and ears on their places">Fit the tracking</button>
 </nav>
 <input id="picker" type="file" accept="video/*" hidden>
@@ -164,8 +165,7 @@ async function runJob(next) {
     const before = sentTotal;
     lastTime = -1; working = false;
     if (!await until(() => sentTotal > before, 40)) return report("error", "No face found at the neutral time");
-    await new Promise(r => setTimeout(r, 150));  // let Blender apply that frame first
-    await post({ cmd: "neutral" });
+    await neutral();
   }
   await processVideo();
 }
@@ -240,7 +240,23 @@ $("file").onclick = () => $("picker").click();
 $("picker").onchange = () => { const f = $("picker").files[0]; if (f) open(async () => f, true); $("picker").value = ""; };
 $("seek").oninput = () => { video.currentTime = +$("seek").value; };
 $("process").onclick = processVideo;
-$("neutral").onclick = () => tracker.learner.settle().then(() => post({ cmd: "neutral" })).then(() => say("Neutral pose set.")).catch(e => say(e.message));
+async function neutral() {
+  await tracker.settle();
+  await until(() => !busy, 5);
+  const before = sentTotal;
+  stop = true;  // Blender needs a picture that was compared with this relaxed face
+  await until(() => sentTotal > before, 5);
+  await new Promise(r => setTimeout(r, 150));  // let Blender apply it first
+  await post({ cmd: "neutral" });
+}
+$("neutral").onclick = () => neutral().then(() => say("Neutral pose set.")).catch(e => say(e.message));
+$("detailed").onclick = () => {
+  localStorage.detailed = (tracker.detailed = !tracker.detailed) ? "" : "off";
+  showDetailed(); stop = true;
+};
+const showDetailed = () => { $("detailed").textContent = `Detailed face: ${tracker.detailed ? "on" : "off"}`; };
+tracker.detailed = localStorage.detailed !== "off";
+showDetailed();
 const lessons = lessonSheet($("lessons"), tracker, () => { $("lessons").hidden = true; });
 $("teach").onclick = () => { fitting.stop(); lessons.show(); $("lessons").hidden = false; };
 const fitting = fitSheet($("fit"), tracker, text => { stop = true; say(text); });

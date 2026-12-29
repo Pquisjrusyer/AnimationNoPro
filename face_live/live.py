@@ -20,7 +20,7 @@ from .body import HAND, LEGS, POINTS
 from .shapes import ARKIT
 from . import find_face
 
-FILES = {"tracker.js": "text/javascript; charset=utf-8", "lessons.js": "text/javascript; charset=utf-8", "fit.js": "text/javascript; charset=utf-8", "lessons.webp": "image/webp"}
+FILES = {"tracker.js": "text/javascript; charset=utf-8", "lessons.js": "text/javascript; charset=utf-8", "fit.js": "text/javascript; charset=utf-8", "reader.js": "text/javascript; charset=utf-8", "reader.bin": "application/octet-stream", "lessons.webp": "image/webp"}
 COMMANDS = {"neutral", "record", "play"}
 PHONE_TOOLS = {"sample", "rig", "play_take"}  # what the app may ask for, see remote.py
 LONGEST = 1200  # seconds of voice kept for one take

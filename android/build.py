@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as folder:
     out = Path(folder)
     for part in ("classes", "dex", "assets"):
         (out / part).mkdir()
-    for file in (HERE / "assets" / "index.html", ADDON / "tracker.js", ADDON / "lessons.js", ADDON / "fit.js", ADDON / "lessons.webp"):
+    for file in (HERE / "assets" / "index.html", ADDON / "tracker.js", ADDON / "lessons.js", ADDON / "fit.js", ADDON / "reader.js", ADDON / "reader.bin", ADDON / "lessons.webp"):
         shutil.copy(file, out / "assets")
     (out / "assets" / version.name).write_text(json.dumps(app), "utf-8")
     run(tools / "aapt2", "compile", "--dir", HERE / "res", "-o", out / "res.zip")

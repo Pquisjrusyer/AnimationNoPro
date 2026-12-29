@@ -378,7 +378,8 @@ export function fitSheet(box, tracker, closed) {
     tracker.fit.pose = null;
     back = still = area = grip = null; box.hidden = true;
     const { who, unsaved } = tracker.fit;
-    closed([unsaved && `The new fit is not saved for ${who}. Open it again and press Save to keep it.`,
+    if (changed) tracker.reader.clear();  // the points are in other places now
+    closed([changed && "Relax your face and press Neutral.", unsaved && `The new fit is not saved for ${who}. Open it again and press Save to keep it.`,
       changed && tracker.learner.model && "The face was taught before this fit. Teach it again."].filter(Boolean).join(" "));
   }
   close.onclick = stop;

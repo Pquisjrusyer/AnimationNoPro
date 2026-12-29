@@ -2,6 +2,7 @@
 // Face tracking shared by the capture page (computer) and the Android app.
 import { LESSONS, Learner } from "./lessons.js";
 import { Fit } from "./fit.js";
+import { Reader } from "./reader.js";
 
 const LIB = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
@@ -53,6 +54,8 @@ export class Tracker {
     this.myFit = new Fit();     // the same for the form of the face
     this.myFit.load();
     this.fit = this.myFit;
+    this.reader = new Reader();
+    this.detailed = true;   // read the expressions from the points, not only the detector's own values
     this.lesson = null;     // name of the one the user shows now
     this.body = false;      // also look for shoulders, arms, hands and legs
     this.limbs = null;      // where arms and legs were last seen, to draw them and to tell the hands apart
@@ -76,6 +79,7 @@ export class Tracker {
   async load(say) {
     if (this.landmarker) return;
     await this.mine.load().catch(() => {});
+    await Reader.load();
     say("Loading the face detector...");
     const { FaceLandmarker, PoseLandmarker, HandLandmarker, FilesetResolver } = await import(await stored(LIB + "vision_bundle.mjs", say));
     const files = await FilesetResolver.forVisionTasks(LIB + "wasm");  // picks the build this device can run
@@ -177,6 +181,14 @@ export class Tracker {
     this.learner = isFile ? new Learner() : this.mine;
     this.fit = isFile ? new Fit("video") : this.myFit;
     this.fit.load();  // a person may have been changed or deleted in the other place
+    this.reader.clear();
+  }
+
+  // The user looks relaxed now, or the picture shows a relaxed face.
+  async settle() {
+    const done = Promise.all([this.learner.settle(), this.reader.settle()]);
+    if (this.video.paused) for (let i = 0; i < 5; i++) this.detect(33, true);
+    await done;
   }
 
   // Watch one lesson: the next seconds of the camera, or the pictures around this moment of a video. Returns whether a face was seen.
@@ -255,11 +267,10 @@ export class Tracker {
     if (!points) return frame.p || frame.h ? frame : null;  // someone who bows or turns around still moves
     for (const c of result.faceBlendshapes[0].categories) b[c.categoryName] = +c.score.toFixed(4);
     const matrix = result.facialTransformationMatrixes[0].data;
-    if (this.lesson || this.learner.model) {
-      const x = this.learner.describe(video, points, matrix, b);
-      if (this.lesson) this.seen.push(x);
-      if (this.learner.model) this.learner.apply(x, b);
-    }
+    const x = this.lesson || this.learner.model ? this.learner.describe(video, points, matrix, b) : null;
+    if (this.detailed) this.reader.read(points, matrix, b);
+    if (this.lesson) this.seen.push(x);
+    if (this.learner.model) this.learner.apply(x, b);
     frame.m = Array.from(matrix, v => +v.toFixed(5));
     return frame;
   }
@@ -315,6 +326,10 @@ export class Tracker {
     const total = Math.max(1, Math.floor(this.video.duration * rate));
     let batch = [], found = 0, seen = 0, first = true;
     this.cancelled = false;
+    if (this.detailed && !this.reader.rest) for (let i = 0; i < 24; i++) {  // nobody showed the relaxed face: look for the calmest one
+      await this.seek(this.video.duration * (i + .5) / 24);
+      for (let looks = 0; looks < 3; looks++) { this.reader.seen = looks < 2 ? 0 : 3; this.detect(33, true); }
+    }
     if (this.box) this.crop = this.box;  // otherwise keep following the face found in the preview
     for (let i = 0; i < total; i++) {
       if (this.cancelled) throw new Error("Stopped. Nothing was changed in Blender.");

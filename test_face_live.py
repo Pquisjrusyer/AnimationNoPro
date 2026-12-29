@@ -156,6 +156,9 @@ assert b"tracker.js" in urllib.request.urlopen(url, timeout=5).read()
 assert b"FaceLandmarker" in urllib.request.urlopen(url + "tracker.js", timeout=5).read()
 lessons = urllib.request.urlopen(url + "lessons.js", timeout=5).read().decode()
 assert b"class Fit" in urllib.request.urlopen(url + "fit.js", timeout=5).read()
+assert b"class Reader" in urllib.request.urlopen(url + "reader.js", timeout=5).read()
+reader = json.loads(urllib.request.urlopen(url + "reader.bin", timeout=5).read().split(b"\n", 1)[0])
+assert set(reader["outputs"]) <= set(shapes.ARKIT) and "jawOpen" in reader["outputs"], reader
 assert urllib.request.urlopen(url + "lessons.webp", timeout=5).read()[8:12] == b"WEBP"
 taught = {n for n in shapes.ARKIT if f'"{n}"' in lessons} | {n for n in shapes.ARKIT for s in ("Left", "Right") if n.endswith(s) and f'"{n[:-len(s)]}"' in lessons}
 assert taught >= {"cheekPuff", "noseSneerLeft", "tongueOut", "jawForward", "browInnerUp"}, taught  # the names Blender knows

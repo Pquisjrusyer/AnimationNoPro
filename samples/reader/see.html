@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>The detector looks at the pictures</title>
+<p>Working. See the window of serve.py.</p>
+<canvas id="view" hidden></canvas>
+<script type="module">
+// Every picture as it is, every second one also with the automatic fit -> the numbers of Learner.describe(), written to FOLDER/NNN.f32
+import { Tracker } from "./tracker.js";
+import { Fit } from "./fit.js";
+const say = text => { document.querySelector("p").textContent = text; };
+const still = Object.assign(document.createElement("canvas"), { width: 512, height: 512, videoWidth: 512, videoHeight: 512, paused: true });
+const pen = still.getContext("2d"), tracker = new Tracker(still, document.getElementById("view"), { mesh: false });
+tracker.detailed = false;
+const show = async name => { const image = new Image(); image.src = "pictures/" + name; await image.decode(); pen.drawImage(image, 0, 0); };
+function look(times) {
+  let frame;
+  for (let i = 0; i < times; i++) frame = tracker.detect(33);
+  return frame?.m && tracker.learner.describe(still, tracker.points, frame.m, frame.b);
+}
+try {
+  await tracker.load(say);
+  for (const [number, names] of await (await fetch("people")).json()) {
+    say("Person " + number);
+    const usual = new Fit(), fitted = new Fit(), rows = [];
+    tracker.fit = fitted; tracker.reset(); await show(names[0]); look(6);
+    if (fitted.pose) fitted.toward(tracker.points);
+    look(3);
+    for (const name of names) {
+      await show(name);
+      tracker.fit = usual; tracker.reset(); rows.push(look(3));
+      tracker.fit = fitted; tracker.reset(); rows.push(names.indexOf(name) % 2 ? null : look(3));
+    }
+    const size = rows.find(Boolean)?.length;
+    if (size) await fetch(number, { method: "POST", body: new Blob(rows.map(x => x ?? new Float32Array(size).fill(NaN))) });
+  }
+  say("Done. Close this page and stop serve.py.");
+} catch (error) { say(error.stack); }
+</script>
