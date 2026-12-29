@@ -3,10 +3,12 @@
 import math
 
 import bpy
+import numpy as np
 from bpy.props import CollectionProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
 from mathutils import Matrix, Vector
 
 from . import build, find
+from .. import shapes
 
 KINDS = (
     ("HUMAN", "Human", "Spine, neck, head, arms, legs and the fingers that were found"),
@@ -58,6 +60,22 @@ def free(skeleton):
     """Let motion capture move the model, if the controls did until now."""
     if skeleton and "autorig" in skeleton and build.follows_controls(skeleton):
         build.follow_controls(skeleton, False)
+
+
+def add_face_bones(context, skeleton, face, landmarks, found):
+    """Bones for the eyes and the jaw that shapes.generate found."""
+    chin = landmarks["chin"]
+    spots, weights = {"jaw": (found["pivot"], chin)}, {("jaw", face): dict(found["jaw"])}
+    for obj, share in found["mouth"]:
+        weights.setdefault(("jaw", obj), {}).update(share)
+    for side, (obj, index) in found["eyes"].items():
+        points = np.array(shapes.basis_world(obj))[index]
+        middle, name = Vector((points.min(0) + points.max(0)) / 2), "eye_" + side[0].lower()
+        spots[name] = middle, middle - Vector((0, float(np.ptp(points[:, 1])), 0))
+        weights[name, obj] = dict.fromkeys(index.tolist(), 1.0)
+    active, selected = context.view_layer.objects.active, context.selected_objects[:]
+    build.add_face_bones(context, skeleton, spots, weights)
+    build.select(context, active, [o for o in selected if not o.hide_get()])
 
 
 def for_phone(scene):
@@ -260,7 +278,7 @@ class AUTORIG_OT_use(Step, bpy.types.Operator):
         face = face_of(meshes, armature, head)
         use_model(context.scene, meshes, face, armature, head)
         if not face.data.shape_keys:
-            return "Ready for body capture. For the face go on with 3: Place Landmarks, then Generate"
+            return "Ready for body capture. For the face go on with 3: Find Landmarks, then Generate"
         return "The model is ready for capture"
 
 

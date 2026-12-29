@@ -13,10 +13,11 @@
   button:disabled { opacity: .45; }
   #rec.on { background: #c62828; }
   #seek { flex: 1 1 100%; }
+  #fit { position: absolute; inset: 12px; box-sizing: border-box; padding: 14px; border-radius: 14px; background: #222; }
   #lessons { position: absolute; inset: auto 12px 12px; max-height: calc(100% - 24px); max-width: 900px; margin: auto; box-sizing: border-box; padding: 14px; border-radius: 14px; background: #222e; }
   [hidden] { display: none !important; }
 </style>
-<main><canvas id="view" width="640" height="360"></canvas><div id="lessons" hidden></div></main>
+<main><canvas id="view" width="640" height="360"></canvas><div id="lessons" hidden></div><div id="fit" hidden></div></main>
 <p id="status" role="status">Choose a picture source. With several people, drag a box around the face to capture.</p>
 <nav>
   <button id="camera">Camera</button>
@@ -33,12 +34,14 @@
 <nav>
   <button id="body" disabled title="Stand back until shoulders and hands are in the picture, for the legs until the feet are in it">Body and hands: off</button>
   <button id="teach" disabled title="Captures cheeks, nose, jaw, tongue and brows much better">Teach your face</button>
+  <button id="fitting" disabled title="Advanced, for a face that is tracked wrong: put eyes, brows, nose, mouth, jaw and ears on their places">Fit the tracking</button>
 </nav>
 <input id="picker" type="file" accept="video/*" hidden>
 <video id="video" playsinline muted hidden></video>
 <script type="module">
 import { Tracker } from "./tracker.js";
 import { lessonSheet } from "./lessons.js";
+import { fitSheet } from "./fit.js";
 const $ = id => document.getElementById(id);
 const video = $("video"), view = $("view"), tracker = new Tracker(video, view);
 const say = text => { if ($("status").textContent !== text) $("status").textContent = text; };
@@ -57,7 +60,7 @@ async function post(data) {
 
 let lastTick = performance.now();
 function tick() {
-  if (!tracker.landmarker || busy || working || video.readyState < 2 || (video.currentTime === lastTime && !stop)) return;
+  if (!tracker.landmarker || busy || working || tracker.frozen || video.readyState < 2 || (video.currentTime === lastTime && !stop)) return;
   lastTime = video.currentTime; stop = false;
   const now = performance.now(), frame = tracker.detect(now - lastTick);
   lastTick = now;
@@ -85,7 +88,7 @@ async function open(getSource, isFile) {
     video.srcObject?.getTracks().forEach(t => t.stop());
     if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
     video.removeAttribute("src"); video.srcObject = null;
-    lessons.stop(); tracker.reset(); tracker.open(isFile); lastTime = -1; fileMode = isFile;
+    lessons.stop(); fitting.stop(); tracker.reset(); tracker.open(isFile); lastTime = -1; fileMode = isFile;
     const ready = new Promise((resolve, reject) => {
       video.onloadeddata = resolve;
       video.onerror = () => reject(new Error("The browser cannot read this video. Convert it to MP4 H.264."));
@@ -101,7 +104,7 @@ async function open(getSource, isFile) {
     tracker.draw();
     await tracker.load(say);
     navigator.wakeLock?.request("screen").catch(() => {});
-    for (const id of ["neutral", "rec", "teach", "body"]) $(id).disabled = false;
+    for (const id of ["neutral", "rec", "teach", "body", "fitting"]) $(id).disabled = false;
     stop = true;
     opened = true;
     lessons.show();
@@ -113,14 +116,15 @@ async function open(getSource, isFile) {
 }
 
 let job = null;  // video handed over by Blender
-const report = (state, message) => job && post({ state, message }).catch(() => {});
+const report = (state, message) => job && post({ state, message, job: job.id }).catch(() => {});
 
 async function processVideo() {
+  fitting.stop();
   const controls = [...document.querySelectorAll("button, #seek")];
   working = true;
   controls.forEach(c => { c.disabled = true; });
   try {
-    const { fps: rate } = await (await fetch(location.pathname + "config")).json();
+    const { fps: rate } = await (await fetch(config)).json();
     const { found, total } = await tracker.process(rate, post, (i, total, found) => {
       if (i % 5 === 1) say(`Processing ${i}/${total} frames, face found in ${found}...`);
       if (i % 24 === 1) report("running", `${i}/${total} frames, face found in ${found}`);
@@ -145,7 +149,6 @@ const until = async (test, seconds) => {
 };
 
 async function runJob(next) {
-  job = next;
   report("running", "Loading the video");
   await open(async () => location.pathname + "video/" + next.id, true);
   if (!opened) return report("error", "The browser could not open the video: " + failure);
@@ -166,17 +169,47 @@ async function runJob(next) {
   await processVideo();
 }
 
+// Blender sends pictures of a model and wants to know where the points of the face are.
+const detector = (runningMode, sure) => ({ runningMode, minFaceDetectionConfidence: sure, minFacePresenceConfidence: sure });
+async function findFaces(next) {
+  fitting.stop();
+  working = true;
+  const tell = text => { say(text); report("running", text); };
+  try {
+    tell("Loading the face detector...");
+    await tracker.load(tell);
+    await tracker.landmarker.setOptions(detector("IMAGE", .3));  // a model looks less like a face than a face does
+    const faces = [];
+    for (let i = 0; i < next.pictures; i++) {
+      const picture = new Image();
+      picture.src = `${location.pathname}picture/${next.id}/${i}`;
+      await picture.decode();
+      const [face] = tracker.landmarker.detect(picture).faceLandmarks;
+      faces.push(face ? face.flatMap(p => [+p.x.toFixed(4), +p.y.toFixed(4)]) : null);
+    }
+    await report("running", "Looking at the face of the model...");  // must arrive before the answer
+    await post({ faces, job: next.id });
+    say("Pictures of the model checked. The result is in Blender.");
+  } catch (error) {
+    say("Error: " + error.message);
+    report("error", error.message);
+  }
+  await tracker.landmarker?.setOptions(detector("VIDEO", .5));
+  working = false;
+}
+
 let known = null, polling = false;
+const config = `${location.pathname}config?${Math.random().toString(36).slice(2)}`;  // Blender gives a job to one page only
 setInterval(async () => {
   if (polling) return;
   polling = true;
   try {
-    const { job: next } = await (await fetch(location.pathname + "config")).json();
-    if (next && next.id !== known && !working) { known = next.id; await runJob(next); job = null; }
+    const { job: next } = await (await fetch(config)).json();
+    if (next && next.id !== known && !working) { job = next; known = next.id; await (next.pictures ? findFaces : runJob)(next); job = null; }
   } catch { /* Blender is closed or Live is off */ }
   polling = false;
 }, 1000);
-setInterval(() => { if (polling) fetch(location.pathname + "config").catch(() => {}); }, 2000);  // stay known as open during a job
+setInterval(() => { if (polling) fetch(config).catch(() => {}); }, 2000);  // stay known as open during a job
 
 const toVideo = event => {
   const r = view.getBoundingClientRect(), s = Math.min(r.width / view.width, r.height / view.height);
@@ -208,7 +241,9 @@ $("seek").oninput = () => { video.currentTime = +$("seek").value; };
 $("process").onclick = processVideo;
 $("neutral").onclick = () => tracker.learner.settle().then(() => post({ cmd: "neutral" })).then(() => say("Neutral pose set.")).catch(e => say(e.message));
 const lessons = lessonSheet($("lessons"), tracker, () => { $("lessons").hidden = true; });
-$("teach").onclick = () => { lessons.show(); $("lessons").hidden = false; };
+$("teach").onclick = () => { fitting.stop(); lessons.show(); $("lessons").hidden = false; };
+const fitting = fitSheet($("fit"), tracker, text => { stop = true; say(text); });
+$("fitting").onclick = () => { lessons.stop(); $("lessons").hidden = true; fitting.show(); };
 $("play").onclick = () => post({ cmd: "play" }).catch(error => say(error.message));
 async function useBody(on) {
   $("body").disabled = true;

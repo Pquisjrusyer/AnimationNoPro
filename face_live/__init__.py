@@ -26,7 +26,7 @@ for part in [name for name in sys.modules if name.startswith(__name__ + ".")]:
     del sys.modules[part]
     globals().pop(part.rpartition(".")[2], None)
 
-from . import autorig, body, bones, iphone, live, mcp_server, phone, qr, remote, rig, shapes, update
+from . import autorig, body, bones, find_face, iphone, live, mcp_server, phone, qr, remote, rig, shapes, update
 
 
 class State:
@@ -50,6 +50,7 @@ class State:
     message = ""
     newer = ""  # number of a newer add-on on GitHub
     edit = None  # the running expression edit, see FACELIVE_OT_edit
+    search = None  # (face, frames of the pictures the capture page looks at now), while landmarks are looked for
 
 
 # --- applying values ---------------------------------------------------------
@@ -612,6 +613,9 @@ def tick():
         finish_take(scene, frames, State.neutral, bpy.data.sounds.get(State.sound))
         State.sound = ""
         redraw()
+    if State.search and server.job and server.faces:
+        look_closer(bpy.context)
+        redraw()
     if server.voices and State.recorded:  # it arrives a moment after the last picture
         name, first, last = State.recorded
         State.recorded, text = None, bpy.data.texts.get(name)
@@ -789,6 +793,58 @@ class FACELIVE_OT_landmarks(bpy.types.Operator):
         return ""
 
 
+def look_for_face(context, views):
+    """Hand pictures of the model to the capture page; look_closer goes on when it has answered."""
+    p = context.scene.face_live
+    State.server.start_pictures(find_face.photograph(p.face, p.head, views))
+    State.search = p.face, [frame for _, frame in views]
+
+
+def look_closer(context):
+    """The page has found faces in the pictures: take close ones, or place the landmarks when these were the close ones."""
+    p, server = context.scene.face_live, State.server
+    (face, frames), found = State.search, server.faces
+    State.search = server.faces = None
+    try:
+        if p.face != face:
+            raise ValueError("Another face was chosen meanwhile")
+        if len(frames) > 2:
+            return look_for_face(context, find_face.close_views(face, p.head, frames, found))
+        find_face.place(face, p.head, frames, found)
+        find_face.choose_parts(context.scene)
+        server.progress = ("done", "Landmarks found. Check them, move wrong ones, then Generate")
+    except (ValueError, RuntimeError, ReferenceError) as error:
+        server.progress = ("error", str(error))
+        return
+    try:
+        bpy.ops.ed.undo_push(message="Find Landmarks")
+    except RuntimeError:
+        pass  # no undo stack in background mode
+
+
+class FACELIVE_OT_find(bpy.types.Operator):
+    """Find all landmarks on a human face without clicks. A browser page opens and looks at pictures of the model, nothing leaves this computer"""
+    bl_idname = "face_live.find"
+    bl_label = "Find Landmarks"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.face_live.face and context.mode == "OBJECT" and not State.edit and State.take is None)
+
+    def execute(self, context):
+        if not ensure_live(self, context):
+            return {"CANCELLED"}
+        server = State.server
+        if server.progress[0] in ("waiting", "running") and server.page_open():
+            self.report({"ERROR"}, "The capture page is still busy with another job")
+            return {"CANCELLED"}
+        play(context.scene, False)
+        look_for_face(context, find_face.first_views(context.scene.face_live.face))
+        if not server.page_open():
+            bpy.ops.wm.url_open(url=server.url)
+        return {"FINISHED"}
+
+
 class FACELIVE_OT_generate(bpy.types.Operator):
     """Create the 52 ARKit shape keys from the landmarks"""
     bl_idname = "face_live.generate"
@@ -803,15 +859,21 @@ class FACELIVE_OT_generate(bpy.types.Operator):
         p = context.scene.face_live
         context.view_layer.update()
         landmarks = {n: e.matrix_world.translation.copy() for n, e in landmark_empties(p.face).items()}
+        found = {}
         try:
             count = shapes.generate(
                 p.face, landmarks, {"Left": p.eye_left, "Right": p.eye_right}, p.teeth, p.tongue,
-                p.strength, p.overwrite,
+                p.strength, p.overwrite, found,
             )
-        except ValueError as error:
+            if p.head and p.head.get("autorig") in ("HUMAN", "BUST"):
+                autorig.add_face_bones(context, p.head, p.face, landmarks, found)
+        except (ValueError, RuntimeError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Wrote {count} shape keys" + ("" if count else " (they exist already, enable Overwrite to redo them)"))
+        note = "" if count else " (they exist already, enable Overwrite to redo them)"
+        if len(found["eyes"]) < 2:
+            note += ". No eyes found: choose them under 1. Model, then generate again with Overwrite"
+        self.report({"INFO"}, f"Wrote {count} shape keys{note}")
         return {"FINISHED"}
 
 
@@ -1918,6 +1980,9 @@ class FACELIVE_PT_panel(bpy.types.Panel):
         header.label(text="3. Shape Keys or Bone Poses")
         if box:
             placed = len(landmark_empties(p.face)) if p.face else 0
+            box.operator("face_live.find", icon="VIEWZOOM")
+            if State.server and "pictures" in (State.server.job or {}):
+                box.label(text=State.server.progress[1], icon="ERROR" if State.server.progress[0] == "error" else "INFO")
             box.operator("face_live.landmarks", text=f"Place Landmarks ({placed}/{len(shapes.LANDMARKS)})")
             box.prop(p, "strength")
             box.prop(p, "overwrite")
@@ -2017,7 +2082,7 @@ class FACELIVE_PT_panel(bpy.types.Panel):
 
 
 CLASSES = (
-    FaceLiveChannel, FaceLiveCustom, FaceLiveProps, FACELIVE_UL_channels, FACELIVE_UL_custom, FACELIVE_UL_takes, FACELIVE_OT_bone_poses,
+    FaceLiveChannel, FaceLiveCustom, FaceLiveProps, FACELIVE_UL_channels, FACELIVE_UL_custom, FACELIVE_UL_takes, FACELIVE_OT_bone_poses, FACELIVE_OT_find,
     FACELIVE_OT_sample, FACELIVE_OT_play, FACELIVE_OT_take_remove, FACELIVE_OT_export,
     FACELIVE_OT_pose, FACELIVE_OT_custom_add, FACELIVE_OT_custom_remove, FACELIVE_OT_iphone, FACELIVE_OT_landmarks, FACELIVE_OT_generate, FACELIVE_OT_live, FACELIVE_OT_app, FACELIVE_OT_android,
     FACELIVE_OT_command, FACELIVE_OT_edit, FACELIVE_OT_edit_end, FACELIVE_OT_browser, FACELIVE_OT_video, FACELIVE_OT_claude,

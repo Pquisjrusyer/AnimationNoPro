@@ -74,6 +74,7 @@ _ANIMAL = {
 RIGIFY = {"HUMAN": _HUMAN, "ANIMAL": _ANIMAL, "BUST": _HUMAN, "PROP": _HUMAN}
 PIVOT = {"HUMAN": "spine_02", "ANIMAL": "spine_04"}  # the bone at whose start Rigify bends the spine, the torso control carries that point
 LOOSE = {("ANIMAL", "spine.003"), ("BUST", "spine.004")}  # chains that Rigify cannot join to the spine: a tail behind the hips, a neck on one bone
+FACE = ("eye_l", "eye_r", "jaw")  # added when the face gets its expressions
 LONE = {"BUST": "spine.003", "PROP": "spine"}  # bones that get one plain control instead of the spine of the template
 
 
@@ -225,6 +226,10 @@ def add_weights(context, objects, skeleton, detail=200):
     """Bind the meshes to the skeleton. Blender's heat method only works on closed meshes in one piece, so it gets a closed
     skin around the whole model, and every mesh takes the weights of the nearest place of it. Clothes and body then move alike."""
     pose, skeleton.data.pose_position = skeleton.data.pose_position, "REST"
+    kept = {(obj, name): take_weights(obj, name) for obj in objects for name in FACE}
+    for name in FACE:
+        if bone := skeleton.data.bones.get(name):
+            bone.use_deform = False  # not found by heat from outside of the head
     co, tri = arrays(context, objects)
     skin, cube = closed_skin(co, tri, detail)
     try:
@@ -249,7 +254,13 @@ def add_weights(context, objects, skeleton, detail=200):
             bpy.ops.object.vertex_group_clean(group_select_mode="ALL", limit=.001)
             stiffen(obj, skeleton)
             bind(obj, skeleton)
+            for name in FACE:
+                if name in skeleton.data.bones and kept[obj, name]:
+                    share(obj, skeleton, name, kept[obj, name])
     finally:
+        for name in FACE:
+            if bone := skeleton.data.bones.get(name):
+                bone.use_deform = True
         skeleton.data.pose_position = pose
         drop(skin)
 
@@ -258,7 +269,7 @@ def stiffen(obj, skeleton):
     """Hair, eyes, teeth, glasses and hats must not bend with the neck. What hangs only on the head and the neck, but does not
     go around the neck like skin or a collar, follows the head alone."""
     names = {g.index: g.name for g in obj.vertex_groups}
-    if "head" not in names.values() or not obj.data.vertices:
+    if "head" not in names.values() or "neck_01" not in skeleton.data.bones or not obj.data.vertices:
         return
     neck, around = skeleton.matrix_world @ skeleton.data.bones["neck_01"].head_local, set()
     for vertex in obj.data.vertices:
@@ -274,6 +285,60 @@ def stiffen(obj, skeleton):
             if bone.name != "head" and (group := obj.vertex_groups.get(bone.name)):
                 obj.vertex_groups.remove(group)
         obj.vertex_groups["head"].add(range(len(obj.data.vertices)), 1, "REPLACE")
+
+
+def take_weights(obj, name):
+    """Remove a vertex group and return what was in it: {vertex: weight}"""
+    group = obj.vertex_groups.get(name)
+    if not group:
+        return {}
+    weights = {v.index: g.weight for v in obj.data.vertices for g in v.groups if g.group == group.index}
+    obj.vertex_groups.remove(group)
+    return weights
+
+
+def share(obj, skeleton, name, weights):
+    """Give a bone its part of some vertices: {vertex: weight}. The other bones keep the rest."""
+    take_weights(obj, name)
+    others = {g.index: g for g in obj.vertex_groups if g.name in skeleton.data.bones}
+    group = obj.vertex_groups.new(name=name)
+    for i, weight in weights.items():
+        old = [(others[g.group], g.weight) for g in obj.data.vertices[i].groups if g.group in others]
+        total = sum(w for _, w in old)
+        for other, w in old:
+            if weight < 1 and total:
+                other.add([i], w / total * (1 - weight), "REPLACE")
+            else:
+                other.remove([i])
+        group.add([i], weight, "REPLACE")
+
+
+def add_face_bones(context, skeleton, spots, weights):
+    """Eyes and jaw, to pose by hand and for games. Captured expressions move the shape keys instead.
+    spots: {bone: (start, end) in the world}, weights: {(bone, mesh): {vertex: weight}}"""
+    controls = controls_of(skeleton)
+    follows = follows_controls(skeleton)
+    follow_controls(skeleton, False)
+    hidden = skeleton.hide_get()
+    select(context, skeleton, [skeleton])
+    bpy.ops.object.mode_set(mode="EDIT")
+    bones, local = skeleton.data.edit_bones, skeleton.matrix_world.inverted()
+    for name, (start, end) in spots.items():
+        bone = bones.get(name) or bones.new(name)
+        bone.head, bone.tail = local @ start, local @ end
+        bone.parent, bone.use_connect = bones["head"], False
+        bone.align_roll(Vector((0, 0, 1)))
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for (name, obj), part in weights.items():
+        if not armature_modifier(obj) and not obj.parent:  # eyes or teeth that were not selected for the rig
+            head = obj.vertex_groups.get("head") or obj.vertex_groups.new(name="head")
+            head.add(range(len(obj.data.vertices)), 1, "REPLACE")
+            bind(obj, skeleton)
+        share(obj, skeleton, name, part)
+    skeleton.hide_set(hidden)
+    if controls:
+        add_controls(context, skeleton)
+        follow_controls(skeleton, follows)
 
 
 def armature_modifier(obj):
@@ -403,12 +468,14 @@ def add_controls(context, skeleton):
         drop(template)
     names = RIGIFY[skeleton["autorig"]]
     pairs = {b.name: next((n for n in ("DEF-" + names[b.name], names[b.name]) if n in rig.data.bones), None) for b in skeleton.data.bones if b.name in names}
-    add_children(context, rig, {FOLLOW + " " + name: (bone, skeleton, name) for name, bone in pairs.items() if bone})
+    face = {name: pairs.get("head") for name in FACE if name in skeleton.data.bones}  # controls themselves: turn them by hand
+    add_children(context, rig, {FOLLOW + " " + name: (bone, skeleton, name) for name, bone in (pairs | face).items() if bone})
     hidden = rig.data.collections.get(FOLLOW) or rig.data.collections.new(FOLLOW)
     hidden.is_visible = False
+    shown = rig.data.collections.get("Eyes and Jaw") or rig.data.collections.new("Eyes and Jaw") if face else None
     for bone in rig.data.bones:
         if bone.name.startswith(FOLLOW + " "):
-            hidden.assign(bone)
+            (shown if bone.name.removeprefix(FOLLOW + " ") in face else hidden).assign(bone)
     skeleton["autorig_controls"] = rig
     follow_controls(skeleton, True)
     select(context, rig, [rig])

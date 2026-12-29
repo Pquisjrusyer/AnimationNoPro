@@ -14,7 +14,8 @@ from . import autorig, bones, shapes
 
 # view: (axis to the right in the picture, direction the camera looks)
 VIEWS = {"front": (Vector((1, 0, 0)), Vector((0, 1, 0))), "left": (Vector((0, 1, 0)), Vector((-1, 0, 0))),
-         "right": (Vector((0, -1, 0)), Vector((1, 0, 0)))}
+         "right": (Vector((0, -1, 0)), Vector((1, 0, 0))),
+         "front_left": (Vector((.5, .75 ** .5, 0)), Vector((-.75 ** .5, .5, 0)))}  # 60 degrees towards the left side
 SIZE = 768
 
 
@@ -218,13 +219,13 @@ def capture(args):
             "picture_size": SIZE, "landmark_pixels": marks, "_image": picture}
 
 
-def place_landmarks(args):
+def place_landmarks(args, tree=None):
     face, face_live = need_face(), addon()
     right, look = view_of(args)
     if not args.get("frame"):
         raise ValueError("Pass the frame returned by the capture that the pixels were read from")
     center, size = frame_of(args, face)
-    tree = face_live.neutral_tree(bpy.context, face)
+    tree = tree or face_live.neutral_tree(bpy.context, face)
     world, local = face.matrix_world, face.matrix_world.inverted()
     side_names = {n for n, _ in shapes.SIDE}
     hits = {}
@@ -268,6 +269,12 @@ def place_landmarks(args):
             face_live.place_landmark(bpy.context, face, name, point)
     bpy.context.view_layer.update()
     return {"placed": sorted(hits), "missing": sorted(set(shapes.LANDMARKS) - set(face_live.landmark_empties(face)))}
+
+
+def find_landmarks(args):
+    need_face()
+    run(bpy.ops.face_live.find)
+    return {"message": "Looking for the face. Call status until its job is done, then check the points with capture"}
 
 
 def generate_shape_keys(args):
@@ -492,11 +499,11 @@ def control_rig(args):
 
 
 TOOLS = {f.__name__: f for f in (
-    status, setup, sample, capture, place_landmarks, generate_shape_keys, adjust_expression, generate_bone_poses,
+    status, setup, sample, capture, find_landmarks, place_landmarks, generate_shape_keys, adjust_expression, generate_bone_poses,
     adjust_bone_pose, custom_expression, set_channels,
     process_video, live, retarget, play_take, take_summary, control_rig, rig,
 )}
-READ_ONLY = {"status", "capture", "take_summary", "live", "process_video"}
+READ_ONLY = {"status", "capture", "take_summary", "live", "process_video", "find_landmarks"}
 
 
 def call(name, args):

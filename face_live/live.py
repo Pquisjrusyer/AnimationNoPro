@@ -18,11 +18,13 @@ from pathlib import Path
 
 from .body import HAND, LEGS, POINTS
 from .shapes import ARKIT
+from . import find_face
 
-FILES = {"tracker.js": "text/javascript; charset=utf-8", "lessons.js": "text/javascript; charset=utf-8", "lessons.webp": "image/webp"}
+FILES = {"tracker.js": "text/javascript; charset=utf-8", "lessons.js": "text/javascript; charset=utf-8", "fit.js": "text/javascript; charset=utf-8", "lessons.webp": "image/webp"}
 COMMANDS = {"neutral", "record", "play"}
 PHONE_TOOLS = {"sample", "rig", "play_take"}  # what the app may ask for, see remote.py
 LONGEST = 1200  # seconds of voice kept for one take
+PATIENCE = 20   # seconds a page may be silent during a job: loading the detector can block it
 
 
 def parse_frame(data):
@@ -75,7 +77,8 @@ class Server(ThreadingHTTPServer):
         self.fps = 24.0  # scene rate, kept current by Blender's main thread
         self.incoming = []  # frames of a video being uploaded
         self.takes = deque()  # finished videos
-        self.job = None  # video chosen in Blender or by Claude: {id, path, neutral, region, body}
+        self.job = None  # video chosen in Blender or by Claude: {id, path, neutral, region, body}, or {id, pictures} of a model
+        self.faces = None  # what the page found in the pictures
         self.progress = ("idle", "")
         self.page_seen = 0.0
         self.control = None  # second token, for Claude; None while that connection is off
@@ -121,11 +124,29 @@ class Server(ThreadingHTTPServer):
         self.job = {"id": secrets.token_hex(4), "path": path, "neutral": neutral, "region": region, "body": body}
         self.progress = ("waiting", "Waiting for the capture page")
 
+    def start_pictures(self, pictures):
+        self.job, self.faces = {"id": secrets.token_hex(4), "pictures": pictures}, None
+        self.progress = ("waiting", "Waiting for the capture page")
+
     def job_state(self):
         return {"state": self.progress[0], "message": self.progress[1]}
 
+    def offer(self, page):
+        """What a capture page has to do. Two open pages must not both do it: the first one that asks gets the job, another
+        one only when the first is gone."""
+        job, now = self.job, time.monotonic()
+        if not job or self.progress[0] in ("done", "error"):
+            return None
+        if job.setdefault("page", page) != page and now - job["seen"] > PATIENCE:
+            job["page"] = page
+        if job["page"] != page:
+            return None
+        job["seen"] = now
+        return {"id": job["id"], "pictures": len(job["pictures"])} if "pictures" in job else {
+            k: job[k] for k in ("id", "neutral", "region", "body")}
+
     def page_open(self):
-        return time.monotonic() - self.page_seen < 4
+        return time.monotonic() - self.page_seen < (PATIENCE if self.progress[0] == "running" else 4)
 
     def call(self, data):
         """Hand a tool call to Blender's main thread and wait for the answer."""
@@ -137,12 +158,18 @@ class Server(ThreadingHTTPServer):
 
     def accept(self, data):
         """Anything the capture page or the phone app may send. Raises ValueError on bad input."""
+        if "job" in data:
+            self.page_seen = time.monotonic()
+            if data["job"] != (self.job or {}).get("id"):
+                return  # about an older job
         if data.get("state") in ("running", "done", "error"):
             self.progress = (data["state"], str(data.get("message", ""))[:300])
         elif data.get("cmd") in COMMANDS:
             self.commands.append(data["cmd"])
         elif "take" in data:
             self.upload(data)
+        elif "faces" in data:
+            self.faces = find_face.check(data["faces"], len((self.job or {}).get("pictures", ())))
         elif "tool" in data:  # may take longer than a phone waits for an answer, so it looks for the end in more()
             if data["tool"] not in PHONE_TOOLS or not isinstance(data.get("args"), dict) or not isinstance(data.get("id"), int):
                 raise ValueError("bad call")
@@ -204,13 +231,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == f"/{self.server.token}/config":
+        path, _, page = self.path.partition("?")
+        if path == f"/{self.server.token}/config":
             self.server.page_seen = time.monotonic()
-            job = self.server.job
-            job = {k: job[k] for k in ("id", "neutral", "region", "body")} if job else None
-            return self.reply(200, json.dumps({"fps": self.server.fps, "job": job}).encode())
-        if self.server.job and self.path == f"/{self.server.token}/video/{self.server.job['id']}":
-            return self.send_video(self.server.job["path"])
+            return self.reply(200, json.dumps({"fps": self.server.fps, "job": self.server.offer(page)}).encode())
+        job = self.server.job or {}
+        if "path" in job and self.path == f"/{self.server.token}/video/{job['id']}":
+            return self.send_video(job["path"])
+        for i, picture in enumerate(job.get("pictures", ())):
+            if self.path == f"/{self.server.token}/picture/{job['id']}/{i}":
+                return self.reply(200, picture, "image/png")
         for name, kind in FILES.items():
             if self.path == f"/{self.server.token}/{name}":
                 return self.reply(200, Path(__file__).with_name(name).read_bytes(), kind)

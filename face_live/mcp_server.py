@@ -10,7 +10,7 @@ from pathlib import Path
 VERSION = tomllib.loads(Path(__file__).with_name("blender_manifest.toml").read_text("utf-8"))["version"]
 CONTROL = Path.home() / ".face_live" / "control.json"
 NUM, STR, BOOL = {"type": "number"}, {"type": "string"}, {"type": "boolean"}
-VIEW = {"type": "string", "enum": ["front", "left", "right"]}
+VIEW = {"type": "string", "enum": ["front", "left", "right", "front_left"]}
 FRAME = {"type": "array", "items": NUM, "minItems": 4, "maxItems": 4, "description": "frame returned by capture"}
 
 
@@ -20,7 +20,7 @@ def tool(name, description, required=(), /, **properties):
 
 
 TOOLS = [
-    tool("status", "Scene objects, chosen model parts, missing landmarks, takes, settings and the video job's state. Call first."),
+    tool("status", "Scene objects, chosen model parts, missing landmarks, takes, settings and the state of the job (video or find_landmarks). Call first."),
     tool("setup", "Choose the model parts by object name and set options. The face must look along -Y, Z up. "
          "Empty string clears a part. smoothing 0-0.95; reduce is keyframe reduction tolerance (0 keeps all, 0.01 is safe). "
          "body: neck and spine follow the head, shoulders, arms, hands, fingers and, when the feet are in the picture, hips and legs follow the camera (needs head and head_bone).",
@@ -33,6 +33,8 @@ TOOLS = [
          "`frame`. Returns the frame needed by place_landmarks. In front view the character's left is on the picture's right.",
          view=VIEW, frame=FRAME, crop={"type": "array", "items": NUM, "minItems": 4, "maxItems": 4},
          expression=STR, frame_number={"type": "integer"}),
+    tool("find_landmarks", "Find all landmarks on a human face without help. Opens a browser page that looks at pictures of the model. "
+         "Call status until its job is done or in error, then check landmark_pixels with capture and move wrong ones with place_landmarks."),
     tool("place_landmarks", "Place landmarks from pixel positions read off a capture with the same view and frame. Zoom on "
          "eyes and mouth first for accuracy. Center: lip_up, lip_low (inner edges), chin. Per side, mirrored when given without "
          "suffix: corner, lip_up_side, lip_low_side, nostril, cheek, eye_in, eye_out, lid_up, lid_low (lid edges), brow_in, "

@@ -16,7 +16,14 @@ Rigging, motion capture and animation in one Blender add-on with one panel, for 
 5. Every recording is kept in the list under **Takes**: click to choose, double-click to rename, the trash button deletes. **Export Video** saves the chosen take as MP4 with its voice, seen the way the 3D View shows it.
 
 ## Your own model
-Select all meshes of the model (body, clothes, eyes, hair) and press **Use My Model**. A model without bones is rigged first, one that has a rig keeps it. Then it is ready for capture: connect the phone and turn on **Body**. For the face go on with section 3 of the panel, unless the model has ARKit shape keys.
+Select all meshes of the model (body, clothes, eyes, hair) and press **Use My Model**. A model without bones is rigged first, one that has a rig keeps it. Then it is ready for capture: connect the phone and turn on **Body**. For the face go on with section 3 of the panel, unless the model has ARKit shape keys: **Find Landmarks**, then **Generate 52 Shape Keys**.
+
+### Face, eyes and jaw
+**Find Landmarks** puts all 27 points on the face without clicks. The capture page opens, looks at pictures of the model and answers in about 5 seconds; nothing leaves the computer. Check the points and move wrong ones, then generate. **Place Landmarks** is still there for faces that are not recognized.
+
+- The model must look along -Y and have a human face. It was tried on 58 human heads without color or eyes, and all were recognized. On 10 heads whose points are known, lips and eyes were off by 3 to 5 % of the width of the mouth on average, nose, cheeks, chin and jaw hinge by 6 to 9 %. Animals and strong cartoon faces were not tried.
+- Eyes, teeth, gums and tongue are found too, as objects of their own or joined with the face. Lashes, brows and beards move with the skin when they are joined with the face (Ctrl+J); as separate objects they stay behind.
+- On a model rigged by Auto Rig, Generate also adds the bones `eye_l`, `eye_r` and `jaw` with their weights, for posing by hand and for games. With controls they are in the bone collection **Eyes and Jaw**. The capture itself moves the shape keys, not these bones.
 
 ### Auto rig
 **Auto Rig** looks at the shape of the model and says what it is: a human, an animal with four legs, a bust (head and shoulders) or a prop. It finds the joints, makes a clean skeleton with the bone names of Unreal, paints the weights on all selected meshes (at most 4 bones per point, as games want it) and builds the controls with Rigify: IK and FK arms and legs, spine, head and fingers. It takes about 10 seconds.
@@ -30,14 +37,14 @@ It works best with a standing human in A or T pose, arms and fingers apart. Meas
 
 - Animals are a starting point: it was only tested with simple animal shapes, check the joints. Birds, and models with more or fewer than four legs, are not known.
 - Fingers that touch each other are not found, the hand is then one piece.
-- Hair, eyes and hats follow the head as one piece. There are no bones for jaw, eyes, hair or skirts.
+- Hair and hats follow the head as one piece. There are no bones for hair or skirts, and those for eyes and jaw come with the expressions of the face.
 - After Mocap to Controls the joints are exactly where they were, but a limb may be twisted differently around its own axis, by up to 25 degrees in extreme poses.
 - Rigify comes with Blender. Building the controls switches it on in your preferences.
 
 ## Every step
 1. **Model:** choose the face mesh (facing -Y), and the eyes, lower teeth and tongue if they are separate objects. For head rotation choose the head object, or the armature and its head bone. With an armature, **Move Body** also moves neck and spine with the head, and shoulders, arms, hands, fingers, hips, legs and feet with the camera. It knows the bone names of Unreal, Mixamo, Rigify, MakeHuman, Character Creator and VRoid rigs. Bones driven by a control rig do not follow; use the deform armature.
 2. **Rig:** see above.
-3. **Shape Keys or Bone Poses:** Place Landmarks, then Generate 52 Shape Keys, or Generate 52 Bone Poses when the face only has bones. Skip this when the model already has ARKit shape keys. Sections 3 and 4 are folded at first; click their titles.
+3. **Shape Keys or Bone Poses:** Find Landmarks (or Place Landmarks by hand), then Generate 52 Shape Keys, or Generate 52 Bone Poses when the face only has bones. Skip this when the model already has ARKit shape keys. Sections 3 and 4 are folded at first; click their titles.
 4. **Expressions:** choose an expression, move the handles, Save. On a bone face: Show Pose, move the bones, Save Pose. The + button adds expressions beyond the 52, also correctives that follow two channels together.
 5. **Capture:** from a video file, a webcam, the RGB MoCap window, a phone or a Live Link Face CSV.
 6. **Takes:** choose a take, set gain, smoothing, key reduction and channel mapping, then Retarget to Model.
@@ -54,6 +61,18 @@ The detector alone sees jaw, smile, pucker and blinks well, brows and lips only 
 - A video starts with nothing learned, because it may show anyone. Move to a picture with the relaxed face and press the first lesson, then do the same for the expressions you need. More pictures of an expression make it better.
 
 In a test with the two sample characters acting freely, how well 43 values followed the truth rose from 0.34 to 0.70 (1 is perfect), and false movement fell from 0.07 to 0.02. After the light changed and Neutral was pressed it was 0.56. Mouth corners down, lips pressed, looking down and jaw forward stay the weakest. Real faces were not measured.
+
+## Fit the tracking (advanced)
+The detector expects a usual face. When yours is different and is tracked wrong, for example a mouth that sits low or eyes that are far apart, put the form on your own face: **Settings > Fit the tracking** in the app, **Fit the tracking** on the capture page.
+
+1. Look straight into the camera with a relaxed face and open it. The picture stands still, **New picture** takes another one.
+2. Press **Automatic**. The orange form goes to where the detector sees eyes, brows, nose, mouth, jaw, ears and forehead. This alone helps most of the time.
+3. Drag every part that is still off onto your face. To skew a part, press **Move single dots** and pull its dots one by one. The blue points show at once what is tracked now.
+4. Press **Done**, then **Neutral**. When you taught your face before, teach it again.
+
+The device remembers the fit of its user. A video starts without one, because it may show anyone: move to a relaxed face, then fit. **Start over** removes the fit.
+
+Tested with pictures of both sample characters whose eyes, nose or mouth were moved and resized in 7 ways, showing 7 known expressions: the right values rose from 0.45 to 0.65 of the full expression with Automatic, false ones fell a little, and different faces gave more similar values. Real faces were not measured. Each frame takes about 2 ms longer on a computer.
 
 ## Body, legs and walking
 Put the phone upright on something steady, at hip to chest height, and stand back until your feet are in the picture. Face the camera, stand straight and press **Neutral**: this tells AnimationNoPro how the camera is tilted and where you stand. From then on trunk, hips, legs and feet follow you, and the character walks where you walk. When knees or feet leave the picture, the legs stand still and the trunk no longer bows; shoulders and arms go on. In a selfie only shoulders, arms and hands are captured.
@@ -106,12 +125,14 @@ blender -b --factory-startup --python-exit-code 1 --python test_phone.py
 blender -b --factory-startup --python-exit-code 1 --python test_samples.py
 blender -b --factory-startup --python-exit-code 1 --python test_update.py
 blender -b --factory-startup --python-exit-code 1 --python test_rig.py
+blender -b --factory-startup --python-exit-code 1 --python test_find_face.py
+node test_fit.mjs
 python android/build.py android-sdk/android-15 android-sdk/android-35
 blender --command extension build --source-dir face_live --output-filepath AnimationNoPro-X.Y.Z.zip
 ```
 The folder, the extension and the Android package are still called `face_live` and `app.facelive.mocap`. Do not rename them: Blender and Android would take the next version for another program, and nobody would get updates.
 
-`android/build.py` needs a JDK, and Google's Android build-tools 35 and platform 35 unpacked in `android-sdk/`. It writes `face_live/face_live.apk`; run it after changing `android/`, `face_live/tracker.js`, `face_live/lessons.js` or `face_live/lessons.webp`.
+`android/build.py` needs a JDK, and Google's Android build-tools 35 and platform 35 unpacked in `android-sdk/`. It writes `face_live/face_live.apk`; run it after changing `android/`, `face_live/tracker.js`, `face_live/fit.js`, `face_live/lessons.js` or `face_live/lessons.webp`.
 
 ### Publish an update
 1. Raise `version` in `face_live/blender_manifest.toml`. The add-on compares it with the latest release.
@@ -131,4 +152,4 @@ Phones are offered the app as soon as `face_live/face_live.apk` and `face_live/f
 `samples/build.py` makes `face_live/sample_man.blend` and `sample_woman.blend` with MPFB, the MakeHuman add-on for Blender. Run it only to change the characters.
 
 ## Licenses
-Add-on and app: GPL-3.0-or-later. Sample characters: made from MakeHuman assets, CC0, free to use for anything. The detectors are MediaPipe models by Google, Apache 2.0, downloaded when first used.
+Add-on and app: GPL-3.0-or-later. Sample characters: made from MakeHuman assets, CC0, free to use for anything. The detectors are MediaPipe models by Google, Apache 2.0, downloaded when first used. The form in `face_live/fit.js` uses points of MediaPipe's canonical face, Apache 2.0.

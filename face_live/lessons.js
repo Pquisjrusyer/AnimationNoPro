@@ -44,7 +44,7 @@ const at = (list, part) => [...list].sort((a, b) => a - b)[Math.floor(list.lengt
 const STORE = "/face-live-lessons";
 
 // Cholesky factor of K + lift on its diagonal, then the solution for every target
-function solve(K, pick, targets) {
+export function solve(K, pick, targets) {
   const n = pick.length, L = pick.map(i => Float64Array.from(pick, j => K[i][j]));
   const lift = .02 * average(L.map((row, i) => row[i]));
   for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {

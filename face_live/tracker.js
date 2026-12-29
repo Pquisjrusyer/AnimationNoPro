@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Face tracking shared by the capture page (computer) and the Android app.
 import { LESSONS, Learner } from "./lessons.js";
+import { Fit } from "./fit.js";
 
 const LIB = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
@@ -49,6 +50,9 @@ export class Tracker {
     this.patchPen = this.patch.getContext("2d");
     this.mine = new Learner();  // the face of the user, remembered
     this.learner = this.mine;
+    this.myFit = new Fit();     // the same for the form of the face
+    this.myFit.load();
+    this.fit = this.myFit;
     this.lesson = null;     // name of the one the user shows now
     this.body = false;      // also look for shoulders, arms, hands and legs
     this.limbs = null;      // where arms and legs were last seen, to draw them and to tell the hands apart
@@ -171,6 +175,7 @@ export class Tracker {
   // The camera shows the user. A video may show anyone, so it starts with nothing learned.
   open(isFile) {
     this.learner = isFile ? new Learner() : this.mine;
+    this.fit = isFile ? new Fit() : this.myFit;
   }
 
   // Watch one lesson: the next seconds of the camera, or the pictures around this moment of a video. Returns whether a face was seen.
@@ -218,8 +223,18 @@ export class Tracker {
     this.patchPen.fillRect(0, 0, w, h);
     this.patchPen.drawImage(video, -area.x * scale, -area.y * scale, W * scale, H * scale);
     this.clock += Math.max(step, 1);
-    const result = this.landmarker.detectForVideo(patch, this.clock);
-    const points = result.faceLandmarks[0]?.map(p => [area.x + p.x * area.w, area.y + p.y * area.h, p.z * area.w]);
+    let result, points;
+    for (let looks = 0; looks < 2; looks++) {
+      const bent = this.fit.bend(patch, area);
+      result = this.landmarker.detectForVideo(bent, this.clock += looks);
+      points = result.faceLandmarks[0]?.map(p => {
+        const spot = [area.x + p.x * area.w, area.y + p.y * area.h];
+        return [...bent === patch ? spot : this.fit.back(spot), p.z * area.w];
+      });
+      if (!points) this.fit.pose = null;
+      if (!points || !this.fit.follow(result.facialTransformationMatrixes[0].data, area)) break;
+    }
+    this.points = points;
     if (points) {
       const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
       const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];

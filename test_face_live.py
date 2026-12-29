@@ -102,7 +102,8 @@ was = delta("mouthSmileLeft", 0.36, -0.5)
 was_right = delta("mouthSmileRight", -0.36, -0.5)
 drag(handles["corner_Left"], (0.2, 0, 0.1))  # world units; the object is scaled by 2
 assert (delta("mouthSmileLeft", 0.36, -0.5) - was - Vector((0.1, 0, 0.05))).length < 1e-4, "skin follows the handle"
-i = face_live.shapes.nearest_vertices(shapes.basis_world(face), {n: e.matrix_world.translation for n, e in placed.items()})
+i = face_live.shapes.nearest_vertices(shapes.basis_world(face), {n: e.matrix_world.translation for n, e in placed.items()},
+                                       np.zeros(len(face.data.vertices)))
 moved_now = face_live.key_coords(keys["mouthSmileLeft"]) - before["mouthSmileLeft"]
 for n in ("lip_up", "cheek_Left", "corner_Right"):
     assert abs(moved_now[i[n]]).max() < 1e-4, ("untouched handle pins", n)
@@ -139,7 +140,7 @@ props.smoothing = 0
 props.head = eye
 eye.rotation_euler = (0, 0, 0.5)
 bpy.ops.face_live.live()
-url = State.server.url
+url = State.server.url.replace("localhost", "127.0.0.1")  # Windows tries IPv6 first, which takes 2 seconds
 
 
 def post(data, to=url):
@@ -154,10 +155,11 @@ def post(data, to=url):
 assert b"tracker.js" in urllib.request.urlopen(url, timeout=5).read()
 assert b"FaceLandmarker" in urllib.request.urlopen(url + "tracker.js", timeout=5).read()
 lessons = urllib.request.urlopen(url + "lessons.js", timeout=5).read().decode()
+assert b"class Fit" in urllib.request.urlopen(url + "fit.js", timeout=5).read()
 assert urllib.request.urlopen(url + "lessons.webp", timeout=5).read()[8:12] == b"WEBP"
 taught = {n for n in shapes.ARKIT if f'"{n}"' in lessons} | {n for n in shapes.ARKIT for s in ("Left", "Right") if n.endswith(s) and f'"{n[:-len(s)]}"' in lessons}
 assert taught >= {"cheekPuff", "noseSneerLeft", "tongueOut", "jawForward", "browInnerUp"}, taught  # the names Blender knows
-assert post({"b": {}}, f"http://localhost:{props.port}/wrong/") == 404
+assert post({"b": {}}, f"http://127.0.0.1:{props.port}/wrong/") == 404
 for bad in (b"nope", b"[]", b'{"b":{"jawOpen":NaN}}', b'{"b":{"jawOpen":null}}', b'{"b":{},"m":[1]}'):
     assert post(bad) == 400, bad
 
@@ -227,7 +229,7 @@ assert bpy.ops.face_live.channels() == {"FINISHED"} and len(props.channels) == 5
 for n, target, gain in (("eyeBlinkLeft", "Blink", 1), ("eyeBlinkRight", "Blink", 1), ("jawOpen", "MouthOpen", 0.5)):
     props.channels[n].target, props.channels[n].gain = target, gain
 bpy.ops.face_live.live()
-url = State.server.url
+url = State.server.url.replace("localhost", "127.0.0.1")
 face_live.tick()
 assert json.loads(urllib.request.urlopen(url + "config", timeout=5).read()) == {"fps": 24.0, "job": None}
 frame = lambda t, jaw, blink: {"t": t, "b": {"jawOpen": jaw, "eyeBlinkLeft": 0.1, "eyeBlinkRight": blink}, "m": identity}
@@ -298,7 +300,7 @@ mcp_server.CONTROL = sandbox / ".face_live" / "control.json"  # never the user's
 env = {**os.environ, "USERPROFILE": str(sandbox), "HOME": str(sandbox)}
 props.reduce = 0
 bpy.ops.face_live.live()
-assert post({"tool": "status"}, State.server.url + "call") == 404, "the page token gives no control"
+assert post({"tool": "status"}, url + "call") == 404, "the page token gives no control"
 assert bpy.ops.face_live.claude() == {"FINISHED"}
 mcp = subprocess.Popen([face_live.blender_python(), mcp_server.__file__], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                        env=env, text=True, encoding="utf-8")

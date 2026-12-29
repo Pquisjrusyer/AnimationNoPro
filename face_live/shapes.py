@@ -7,9 +7,11 @@ Falloff follows the mesh surface (geodesic), so touching lips and eyelids still 
 import heapq
 import math
 import re
+from collections import Counter
 
 import numpy as np
 from mathutils import Matrix, Vector, kdtree
+from mathutils.bvhtree import BVHTree
 
 SIDES = ("Left", "Right")
 ARKIT = (
@@ -97,12 +99,104 @@ def surface_graph(face, pts):
     return neighbors
 
 
-def nearest_vertices(pts, lm):
+def islands(points, edges):
+    """A number for every vertex, the same for all that hang together. Vertices in one place count as joined: models for
+    games are split along the seams of their textures."""
+    size = max(np.ptp(points, axis=0).max(), 1e-9)
+    _, first, same = np.unique(np.round(points / size * 1e6), axis=0, return_index=True, return_inverse=True)
+    a, b = np.concatenate((edges.reshape(-1, 2), np.stack((np.arange(len(points)), first[same.reshape(-1)]), axis=1))).T
+    root = np.arange(len(points))
+    while (root[a] != root[b]).any():
+        ends = root[a], root[b]
+        np.minimum.at(root, np.maximum(*ends), np.minimum(*ends))
+        while (root[root] != root).any():
+            root = root[root]
+    return root
+
+
+def edges_of(obj):
+    return np.array([e.vertices[:] for e in obj.data.edges], int).reshape(-1, 2)
+
+
+def nearest_vertices(pts, lm, part):
+    """part: from islands(). Lashes and eyes can be nearer to a landmark than the skin it is meant for."""
+    def nearest(chosen):
+        tree = kdtree.KDTree(len(chosen))
+        for i in chosen:
+            tree.insert(pts[i], i)
+        tree.balance()
+        return {n: tree.find(lm[n])[1:] for n in LANDMARKS}
+    anywhere = nearest(range(len(pts)))
+    skin = Counter(part[i] for i, _ in anywhere.values()).most_common(1)[0][0]
+    on_skin = nearest(np.flatnonzero(part == skin).tolist())
+    near = (lm["corner_Left"] - lm["corner_Right"]).length * 0.2
+    return {n: (on_skin if on_skin[n][1] < near else anywhere)[n][0] for n in LANDMARKS}
+
+
+def boxes(points, part):
+    """-> (numbers of the pieces, their lowest and highest corners)"""
+    order = np.argsort(part, kind="stable")
+    names, starts = np.unique(part[order], return_index=True)
+    return names, np.minimum.reduceat(points[order], starts), np.maximum.reduceat(points[order], starts)
+
+
+def on_jaw(points, part, lm):
+    """How much every vertex of teeth, gums and tongue moves with the lower jaw. One piece can hold both rows of teeth."""
+    width, mouth = (lm["corner_Left"] - lm["corner_Right"]).length, (lm["lip_up"].z + lm["lip_low"].z) / 2
+    names, low, high = boxes(points, part)
+    low, high = (low[:, 2] - mouth) / width, (high[:, 2] - mouth) / width
+    lower, upper = (low + high < 0) & (high < 0.3), (low + high >= 0) & (low > -0.3)
+    index = np.searchsorted(names, part)
+    share = np.clip(0.5 - ((points[:, 2] - mouth) / width - 0.1) / 0.06, 0, 1)  # the lower gums end a little above the lips
+    return np.where(lower[index], 1.0, np.where(upper[index], 0.0, share))
+
+
+def inner_parts(points, part, lm, skin=None):
+    """Eyeballs and what is in the mouth, among the pieces of a mesh: {"Left", "Right", "mouth": vertex numbers}"""
+    names, low, high = boxes(points, part)
+    middle, size, free, out = (low + high) / 2, high - low, names != skin, {}
+    for s in SIDES:
+        width = (lm[f"eye_in_{s}"] - lm[f"eye_out_{s}"]).length
+        lids = np.mean([lm[f"{n}_{s}"] for n in ("eye_in", "eye_out", "lid_up", "lid_low")], axis=0)
+        x, y, z = ((middle - lids) / width).T
+        wide, _, tall = (size / width).T
+        # About as big as the opening, round, and behind it: not lashes, brows or glasses.
+        ball = free & (abs(x) < 0.5) & (abs(z) < 0.5) & (y > -0.1) & (y < 1.2) & (wide < 1.7 * tall) & (tall < 1.7 * wide) \
+            & (np.minimum(wide, tall) > 0.35) & (np.maximum(wide, tall) < 2.2)
+        if ball.any():  # with the iris and pupil in it
+            box = low[ball].min(axis=0) - 0.05 * width, high[ball].max(axis=0) + 0.05 * width
+            ball |= free & (low >= box[0]).all(axis=1) & (high <= box[1]).all(axis=1)
+            out[s] = np.flatnonzero(np.isin(part, names[ball]))
+    width, mouth = (lm["corner_Left"] - lm["corner_Right"]).length, (lm["lip_up"] + lm["lip_low"]) / 2
+    x, y, z = ((middle - np.array(mouth)) / width).T
+    wide, _, tall = (size / width).T
+    inside = free & (abs(x) < 0.7) & (y > 0) & (y < 1.8) & (abs(z) < 0.6) & (wide < 1.6) & (tall < 1.4)
+    if inside.any():
+        out["mouth"] = np.flatnonzero(np.isin(part, names[inside]))
+    return out
+
+
+def attached(pts, part, skin, taken, width):
+    """Lashes, brows and beards move like the skin they grow on: {vertex: vertex of the skin}"""
+    points = np.array(pts)
+    names, low, high = boxes(points, part)
+    small = (np.ptp((low, high), axis=0).max(axis=1) < 2.5 * width) & ~np.isin(names, [skin, *part[taken]])
     tree = kdtree.KDTree(len(pts))
-    for i, p in enumerate(pts):
-        tree.insert(p, i)
+    for i in np.flatnonzero(part == skin).tolist():
+        tree.insert(pts[i], i)
     tree.balance()
-    return {n: tree.find(lm[n])[1] for n in LANDMARKS}
+    out = {}
+    for name in names[small]:
+        piece = np.flatnonzero(part == name).tolist()
+        near = {i: tree.find(pts[i])[1:] for i in piece}
+        root = min(d for _, d in near.values())
+        if root > 0.1 * width:
+            continue
+        roots = [i for i in piece if near[i][1] < root + 0.04 * width]
+        ends = points[roots]
+        for i in piece:  # the tips follow their roots
+            out[i] = near[roots[int(((ends - points[i]) ** 2).sum(axis=1).argmin())]][0]
+    return out
 
 
 def handle_weights(face, lm, radius):
@@ -112,7 +206,7 @@ def handle_weights(face, lm, radius):
     radius is in mouth widths.
     """
     pts = basis_world(face)
-    vert = nearest_vertices(pts, lm)
+    vert = nearest_vertices(pts, lm, islands(np.array(pts), edges_of(face)))
     vert = {n: v for n, v in vert.items() if not n.startswith("jaw_")}
     neighbors = surface_graph(face, pts)
     limit = radius * (lm["corner_Left"] - lm["corner_Right"]).length
@@ -138,6 +232,28 @@ def smooth(deltas, edges, count, iterations):
         mean = np.stack([np.bincount(a, field[b, k], count) for k in range(3)], axis=1) / degree[:, None]
         field = (field + mean) / 2
     return {int(i): Vector(field[i]) for i in np.flatnonzero(np.abs(field).max(axis=1) > 1e-7)}
+
+
+def lid_edges(tree, inner, outer, lid_up, lid_low):
+    """Heights of the edges of both lids along the eye, from its inner to its outer corner: (parts of the way, upper, lower).
+    Seen from the front, the skin jumps back where the opening begins and forth where it ends."""
+    width = (outer - inner).length
+    steps, top, bottom = np.linspace(0, 1, 33), [], []
+    for t in steps:
+        base, lens = inner.lerp(outer, t), 4 * t * (1 - t)
+        above, below = base.lerp(lid_up, lens).z, base.lerp(lid_low, lens).z  # without an opening, as in a drawn eye
+        rows = np.linspace(above + 0.15 * width, below - 0.15 * width, 80)
+        hits = [tree.ray_cast(Vector((base.x, base.y - 3 * width, z)), Vector((0, 1, 0)))[0] for z in rows]
+        jump = np.diff([min(hit.y - base.y, width) if hit else width for hit in hits])
+        start = int(jump.argmax())
+        end = start + int(jump[start:].argmin())
+        if jump[start] > 0.03 * width and jump[end] < -0.03 * width:
+            above, below = rows[start:start + 2].mean(), rows[end:end + 2].mean()
+        elif 0 < len(top) and lens < 0.6:  # the lids meet in the corner
+            above = below = (above + below) / 2
+        top.append(above)
+        bottom.append(below)
+    return steps, top, bottom
 
 
 def write_key(obj, name, world_deltas, overwrite):
@@ -169,7 +285,8 @@ def basis_world(obj):
 
 
 def moved(points, matrix):
-    return {i: matrix @ p - p for i, p in enumerate(points)}
+    """points: {number: position}"""
+    return {i: matrix @ p - p for i, p in points.items()}
 
 
 def around(pivot, angle, axis):
@@ -177,11 +294,13 @@ def around(pivot, angle, axis):
 
 
 def box_center(points):
+    points = list(points)
     return Vector([(min(p[a] for p in points) + max(p[a] for p in points)) / 2 for a in range(3)])
 
 
-def generate(face, lm, eyes=None, teeth=None, tongue=None, strength=1.0, overwrite=False):
-    """lm: {landmark: world Vector}. eyes: {"Left": obj, "Right": obj}. Returns the number of keys written."""
+def generate(face, lm, eyes=None, teeth=None, tongue=None, strength=1.0, overwrite=False, found=None):
+    """lm: {landmark: world Vector}. eyes: {"Left": obj, "Right": obj}. Eyes and teeth that are parts of the face object are
+    found without help. Returns the number of keys written. found: a dict that receives what bones for eyes and jaw need."""
     missing = [n for n in LANDMARKS if n not in lm]
     if missing:
         raise ValueError("Missing landmarks: " + ", ".join(missing))
@@ -192,8 +311,26 @@ def generate(face, lm, eyes=None, teeth=None, tongue=None, strength=1.0, overwri
         raise ValueError("Mouth corner or eye corner landmarks are at the same place")
 
     neighbors = surface_graph(face, pts)
-    edges = np.array([e.vertices[:] for e in face.data.edges])
-    vert = nearest_vertices(pts, lm)
+    edges = edges_of(face)
+    part = islands(np.array(pts), edges)
+    vert = nearest_vertices(pts, lm, part)
+    skin = part[vert["chin"]]
+    skin_tree = BVHTree.FromPolygons(pts, [p.vertices[:] for p in face.data.polygons if part[p.vertices[0]] == skin])
+    inner = inner_parts(np.array(pts), part, lm, skin)
+    names, low, high = boxes(np.array(pts), part)
+    heights = dict(zip(names.tolist(), ((low + high)[:, 2] / 2).tolist()))
+    follow = attached(pts, part, skin, np.concatenate([[], *inner.values()]).astype(int), W)
+    mouth = [(face, dict(zip(inner["mouth"].tolist(), on_jaw(np.array(pts), part, lm)[inner["mouth"]].tolist())))] if "mouth" in inner else []
+    for obj in filter(None, (teeth, tongue)):
+        points = np.array(basis_world(obj))
+        share = on_jaw(points, islands(points, edges_of(obj)), lm) if obj == teeth else np.ones(len(points))
+        mouth.append((obj, dict(enumerate((share if share.any() else share + 1).tolist()))))
+    pieces = {s: (face, inner[s]) for s in SIDES if s in inner}  # side: (object, vertices of the eye)
+    for s, obj in eyes.items():
+        points = np.array(basis_world(obj))
+        shared = eyes.get("Left") == eyes.get("Right")  # both eyes in one object
+        here = (points[:, 0] > (lm["lip_up"].x + lm["lip_low"].x) / 2) == (s == "Left")
+        pieces[s] = obj, np.flatnonzero(here if shared else np.ones(len(points), bool))
     cache = {}
     # Enough passes to spread over about a tenth of the mouth width, whatever the mesh density.
     spacing = [length for n in ("lip_up", "lip_low", "chin", "corner_Left") for _, length in neighbors[vert[n]]]
@@ -231,7 +368,7 @@ def generate(face, lm, eyes=None, teeth=None, tongue=None, strength=1.0, overwri
         "jawRight": Vector((-0.15, 0, 0)) * W * strength,
     }
 
-    shapes = {n: {} for n in ARKIT}
+    shapes, separate = {n: {} for n in ARKIT}, []
     shapes["jawOpen"] = jaw_open
     for n, delta in jaw_moves.items():
         shapes[n] = {i: delta * w for i, w in jaw.items()}
@@ -282,35 +419,53 @@ def generate(face, lm, eyes=None, teeth=None, tongue=None, strength=1.0, overwri
         axis = (outer - inner) / width
         gap = lid_low - lid_up
         band = max(gap.length * 1.5, width * 0.3)
-        d_upper = dist(L("lid_up"), 1.5 * width)
-        d_lower = dist(L("lid_low"), 1.5 * width)
+        edges_at = lid_edges(skin_tree, inner, outer, lid_up, lid_low)
         upper_lid, lower_lid = {}, {}
-        for i in set(d_upper) | set(d_lower):
+
+        def add_to_lid(i, stiff=False):
+            """The move of this vertex when its lid closes all the way."""
             t = (pts[i] - inner).dot(axis) / width
             lens = 4 * t * (1 - t)
             if lens <= 0:
-                continue
-            is_upper = d_upper.get(i, math.inf) < d_lower.get(i, math.inf)
-            mid = lid_up if is_upper else lid_low
-            line = inner.lerp(outer, t).lerp(mid, lens)
-            (upper_lid if is_upper else lower_lid)[i] = lens * falloff(abs(pts[i].z - line.z) / band)
+                return
+            top, bottom = (float(np.interp(t, edges_at[0], z)) for z in edges_at[1:])
+            is_upper = pts[i].z > (top + bottom) / 2
+            weight = 1 if stiff else falloff(abs(pts[i].z - (top if is_upper else bottom)) / band, 0.1)
+            (upper_lid if is_upper else lower_lid)[i] = Vector((gap.x * lens, gap.y * lens, bottom - top)) * weight
+
+        for i in set(dist(L("lid_up"), 1.5 * width)) | set(dist(L("lid_low"), 1.5 * width)):
+            add_to_lid(i)
+        lids_z, brow_z = (lid_up.z + lid_low.z) / 2, (lm[f"brow_in_{s}"].z + lm[f"brow_out_{s}"].z) / 2
+        for i in follow:  # lashes keep their form
+            if abs(heights[part[i]] - lids_z) < min(abs(heights[part[i]] - brow_z), 0.5 * width):
+                add_to_lid(i, True)
 
         ball = None
-        if s in eyes:
-            eye_pts = basis_world(eyes[s])
-            center = box_center(eye_pts)
-            ball = (center, max((p - center).length for p in eye_pts) * 1.02)
+        if s in pieces:
+            eye, eye_index = pieces[s]
+            eye_all = basis_world(eye)
+            eye_pts = {i: eye_all[i] for i in eye_index.tolist()}
+            center = box_center(eye_pts.values())
+            radius = max((p - center).length for p in eye_pts.values())
+            ball = BVHTree.FromPolygons(eye_all, [p.vertices[:] for p in eye.data.polygons if p.vertices[0] in eye_pts])
+
+        def outside(spot):
+            """How far a place is from the surface of the eye, which bulges in front of the iris. Negative inside."""
+            way = (spot - center).normalized()
+            hit = ball.ray_cast(center + way * radius * 3, -way)[0]
+            return (spot - center).length - (hit - center).length if hit else radius
 
         def lids(name, up, low):
             out = shapes[name + s]
             for weights, amount in ((upper_lid, up), (lower_lid, low)):
-                for i, w in weights.items():
-                    delta = gap * w * amount
+                for i, move_all in weights.items():
+                    delta = move_all * amount
                     if ball and delta.length > 0:
                         # Slide the lid over the eyeball instead of through it.
-                        offset = pts[i] + delta - ball[0]
-                        if 0 < offset.length < ball[1] <= (pts[i] - ball[0]).length * 1.1:
-                            delta = ball[0] + offset.normalized() * ball[1] - pts[i]
+                        before = outside(pts[i])
+                        missing = min(before, 0) + 0.05 * radius - outside(pts[i] + delta)
+                        if missing > 0 and before > -0.1 * radius:
+                            delta += (pts[i] + delta - center).normalized() * missing
                     out[i] = out.get(i, Vector()) + delta
 
         lids("eyeBlink", 1.0, 0.0)
@@ -318,28 +473,36 @@ def generate(face, lm, eyes=None, teeth=None, tongue=None, strength=1.0, overwri
         lids("eyeWide", -0.35, 0.1)
         lids("eyeLookDown", 0.4, 0.1)
         lids("eyeLookUp", -0.2, -0.05)
+        if ball:
+            for name, angle, ax in (
+                ("eyeLookUp", -25, "X"), ("eyeLookDown", 25, "X"), ("eyeLookOut", 30 * x, "Z"), ("eyeLookIn", -30 * x, "Z"),
+            ):
+                turned = moved(eye_pts, around(center, math.radians(angle), ax))
+                if eye == face:
+                    shapes[name + s].update(turned)
+                else:
+                    separate.append((eye, name + s, turned))
 
     for name, deltas in shapes.items():
         # Lids must meet exactly, and the jaw shapes that cancel each other are already smooth.
         if not name.startswith("eye") and name not in ("jawOpen", "mouthClose"):
             shapes[name] = smooth(deltas, edges, len(pts), passes)
+    # --- teeth and tongue ---------------------------------------------------------
+    for obj, share in mouth:
+        part_pts = basis_world(obj)
+        turned = {"jawOpen": {i: (jaw_matrix @ part_pts[i] - part_pts[i]) * w for i, w in share.items() if w}}
+        turned |= {n: {i: delta * w for i, w in share.items() if w} for n, delta in jaw_moves.items()}
+        for n, deltas in turned.items():
+            if obj == face:
+                shapes[n].update(deltas)
+            else:
+                separate.append((obj, n, deltas))
+    for deltas in (*(shapes[n] for n in ARKIT if not n.startswith("eye")), jaw):
+        deltas.update({i: deltas[k] for i, k in follow.items() if k in deltas})
     count = sum(write_key(face, n, shapes[n], overwrite) for n in ARKIT)
-
-    # --- separate parts ---------------------------------------------------------
-    for s, eye in eyes.items():
-        eye_pts = basis_world(eye)
-        center = box_center(eye_pts)
-        out = 1 if s == "Left" else -1
-        for name, angle, ax in (
-            ("eyeLookUp", -25, "X"), ("eyeLookDown", 25, "X"),
-            ("eyeLookOut", 30 * out, "Z"), ("eyeLookIn", -30 * out, "Z"),
-        ):
-            count += write_key(eye, name + s, moved(eye_pts, around(center, math.radians(angle), ax)), overwrite)
-    for part in filter(None, (teeth, tongue)):
-        part_pts = basis_world(part)
-        count += write_key(part, "jawOpen", moved(part_pts, jaw_matrix), overwrite)
-        for n, delta in jaw_moves.items():
-            count += write_key(part, n, {i: delta for i in range(len(part_pts))}, overwrite)
+    count += sum(write_key(obj, n, deltas, overwrite) for obj, n, deltas in separate)
+    if found is not None:
+        found.update(jaw=jaw, pivot=pivot, mouth=mouth, eyes=pieces)
     if tongue:
         part_pts = basis_world(tongue)
         front, back = min(p.y for p in part_pts), max(p.y for p in part_pts)
