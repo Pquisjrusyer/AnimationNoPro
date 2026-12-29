@@ -1,6 +1,6 @@
 // The form that is put on an unusual face. Run: node test_fit.mjs
 import assert from "node:assert";
-import { Fit } from "./face_live/fit.js";
+import { Fit, mirror, twins } from "./face_live/fit.js";
 
 const [a, b] = [.25, -.15], [c, s, d, e] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)];  // a head turned and nodding, 50 cm away
 const m = [c, s * e, -s * d, 0, 0, d, e, 0, s, -c * e, c * d, 0, 2, -1, -50, 1];
@@ -32,6 +32,19 @@ for (const bad of ["{", "[1]", '{"61":[1]}', '{"61":[null,1]}', "null"]) {
   const other = new Fit(); other.load();
   assert.equal(other.pull, null, bad);
 }
+
+// Both sides: the other side goes the same way, seen in a mirror, and keeps what it had
+const before = { 61: [.5, 1], 263: [5.5, 0] };
+let moves = { ...before, 61: [-.5, 3], 0: [1, 1] };
+mirror([61, 0], before, moves);
+assert.deepEqual(moves, { ...before, 61: [-.5, 3], 0: [1, 1], 291: [1, 2] });  // 0 is in the middle: no twin
+moves = { 33: [-2, 1] };
+mirror([33], {}, moves);
+assert.deepEqual(moves[263], [2, 1]);
+mirror([33], { 263: [5.5, 0] }, moves);
+assert.deepEqual(moves[263], [6, 1], "not farther than a move may be");
+assert.deepEqual(twins([61, 0, 291, 17]), [], "the mouth as a whole has no other side");
+assert.deepEqual([[454], [172], [336, 334, 300]].map(twins), [[234], [397], [107, 105, 70]]);
 
 // Fits of people: kept by name, the camera and the videos remember who was chosen
 for (const key of Object.keys(store)) delete store[key];

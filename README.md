@@ -67,7 +67,7 @@ The detector expects a usual face. When yours is different and is tracked wrong,
 
 1. Look straight into the camera with a relaxed face and open it. The picture stands still, **New picture** takes another one.
 2. Press **Automatic**. The orange form goes to where the detector sees eyes, brows, nose, mouth, jaw, ears and forehead. This alone helps most of the time.
-3. Drag every part that is still off onto your face. To skew a part, press **Move single dots** and pull its dots one by one. The blue points show at once what is tracked now.
+3. Drag every part that is still off onto your face. To skew a part, press **Move single dots** and pull its dots one by one. With **Both sides** on, as it is at first, the other eye, brow, ear or corner of the mouth follows as in a mirror. Switch it off when only one side is wrong. The blue points show at once what is tracked now.
 4. To use the fit again for the same person, choose **Save for a new person...** in the list at the top, type a name and press **Save**.
 5. Press **Done**, then **Neutral**. When you taught your face before, teach it again.
 

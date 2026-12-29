@@ -22,6 +22,10 @@ const PARTS = [  // closed: the line around it ends where it began
   { name: "forehead", points: [10] },
 ];
 const IDS = Object.keys(SHAPE).map(Number);
+const other = i => IDS.find(j => SHAPE[j][0] === -SHAPE[i][0] && SHAPE[j][1] === SHAPE[i][1]);  // the same point on the other side
+// The points on the other side that do not move by themselves already
+export const twins = ids => ids.map(other).filter(i => !ids.includes(i));
+const limit = v => +Math.min(Math.max(v, -FAR), FAR).toFixed(3);
 const STORE = "faceLiveFit", PEOPLE = "faceLivePeople";  // the fit of the camera without a name, and those with one
 const LENS = Math.tan(31.5 * Math.PI / 180);  // of the camera MediaPipe computes the head matrix for
 const REACH = 2, FAR = 6;                     // cm: how wide a move spreads, and the longest one
@@ -29,6 +33,14 @@ const CELLS = 24;                             // the picture is bent on a grid
 
 const near = (x, y) => { const a = Math.hypot(x, y) / REACH; return (1 + a) * Math.exp(-a); };
 const depth = (x, y) => Math.max(5.2 - .12 * x * x - .01 * y * y, -3);  // of the usual face, roughly
+
+// Move the twins as far as these points went from the moves they had before, seen in a mirror. So a crooked face stays crooked.
+export function mirror(ids, before, moves) {
+  for (const i of twins(ids)) {
+    const from = other(i), [a, b] = before[from] ?? [0, 0], [x, y] = before[i] ?? [0, 0];
+    moves[i] = [limit(x - moves[from][0] + a), limit(y + moves[from][1] - b)];
+  }
+}
 
 const usable = moves => Object.values(moves).every(v => v.length === 2 && v.every(Number.isFinite));
 
@@ -221,7 +233,7 @@ export function fitSheet(box, tracker, closed) {
   list.setAttribute("aria-label", "Person"); name.setAttribute("aria-label", "Name of the new person");
   name.placeholder = "Name"; name.maxLength = 40;
   const hint = make("p", box), canvas = make("canvas", box), foot = make("div", box, "", "foot"), pen = canvas.getContext("2d");
-  const auto = make("button", foot, "Automatic", "main"), dots = make("button", foot, "Move single dots");
+  const auto = make("button", foot, "Automatic", "main"), dots = make("button", foot, "Move single dots"), both = make("button", foot, "Both sides");
   const again = make("button", foot, "New picture"), clear = make("button", foot, "Start over"), close = make("button", foot, "Done");
   hint.setAttribute("role", "status");
   canvas.tabIndex = 0;
@@ -299,29 +311,31 @@ export function fitSheet(box, tracker, closed) {
     pen.drawImage(still, ...spot([0, 0]), still.width * k, still.height * k);
     pen.fillStyle = area.lost ? "#e5484d" : "#4fc3f7";
     for (const p of area.points ?? []) { const [x, y] = spot(p); pen.fillRect(x - 1, y - 1, 2, 2); }
-    const form = tracker.fit.form();
+    const form = tracker.fit.form(), moving = chosen ? [...held(), ...followers()] : [];
     for (const part of PARTS) {
-      const on = part === chosen?.part, line = part.points.map(i => spot(form[i]));
+      const on = part.points.some(i => moving.includes(i)), line = part.points.map(i => spot(form[i]));
       pen.strokeStyle = pen.fillStyle = on ? "#fff" : "#ffb300"; pen.lineWidth = on ? 3 : 2;
       pen.beginPath(); line.forEach(p => pen.lineTo(...p)); if (part.closed) pen.closePath(); pen.stroke();
-      line.forEach(([x, y], i) => { pen.beginPath(); pen.arc(x, y, line.length === 1 ? 8 : chosen?.dot === part.points[i] ? 7 : 4, 0, 7); pen.fill(); });
+      line.forEach(([x, y], i) => { pen.beginPath(); pen.arc(x, y, line.length === 1 ? 8 : chosen?.dot && moving.includes(part.points[i]) ? 7 : 4, 0, 7); pen.fill(); });
     }
   }
 
-  const single = () => dots.getAttribute("aria-pressed") === "true";
+  const pressed = button => button.getAttribute("aria-pressed") === "true", single = () => pressed(dots);
+  const held = () => chosen.dot ? [chosen.dot] : chosen.part.points, followers = () => pressed(both) ? twins(held()) : [];
   // Move what is chosen by pixels of the picture, counted from the moves it had
   function move(from, dx, dy) {
-    const { fit } = tracker, moves = { ...fit.moves }, limit = v => +Math.min(Math.max(v, -FAR), FAR).toFixed(3);
-    for (const i of chosen.dot ? [chosen.dot] : chosen.part.points) {
+    const { fit } = tracker, moves = { ...fit.moves };
+    for (const i of held()) {
       const [x, y, z] = SHAPE[i], [a, b] = from.moves[i] ?? [0, 0], [px, py] = fit.place([x + a, y + b, z], from.pose);
       const now = fit.find([px + dx, py + dy], z, from.pose);
       moves[i] = [limit(now[0] - x), limit(now[1] - y)];
     }
+    if (pressed(both)) mirror(held(), from.moves, moves);
     fit.set(moves); edited();
   }
   const keep = () => { if (!tracker.fit.who) tracker.fit.save(); };  // the one of a person only changes with Save
   const start = () => ({ moves: tracker.fit.moves, pose: area.pose });
-  const tell = () => { hint.textContent = `${chosen.part.name[0].toUpperCase()}${chosen.part.name.slice(1)}. ${single() ? "Only this dot moves." : "Moves as a whole. For another form press Move single dots."}`; };
+  const tell = () => { hint.textContent = `${chosen.part.name[0].toUpperCase()}${chosen.part.name.slice(1)}. ${single() ? "Only this dot moves" : "Moves as a whole"}${followers().length ? ", and the other side with it. To move one side alone, switch Both sides off." : "."}${single() ? "" : " For another form press Move single dots."}`; };
 
   canvas.onpointerdown = e => {
     if (!area) return;
@@ -343,8 +357,10 @@ export function fitSheet(box, tracker, closed) {
     const list = PARTS.flatMap(part => single() ? part.points.map(dot => ({ part, dot })) : [{ part, dot: null }]);
     chosen = list[(list.findIndex(c => c.part === chosen?.part && c.dot === chosen?.dot) + 1) % list.length]; tell();
   };
-  dots.onclick = () => { dots.setAttribute("aria-pressed", !single()); chosen = null; };
+  dots.onclick = () => { dots.setAttribute("aria-pressed", !single()); chosen = null; hint.textContent = HELP; };
   dots.setAttribute("aria-pressed", false);
+  both.onclick = () => { both.setAttribute("aria-pressed", !pressed(both)); if (chosen) tell(); };
+  both.setAttribute("aria-pressed", true);
   auto.onclick = () => {
     if (!area) return;
     tracker.fit.set({});  // what the detector sees by itself; more rounds only copy its mistakes
