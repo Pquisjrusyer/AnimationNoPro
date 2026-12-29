@@ -15,13 +15,13 @@ folder = Path(tempfile.mkdtemp())
 
 
 def pack(version):
-    file = folder / f"face_live-{version}.zip"
+    file = folder / f"AnimationNoPro-{version}.zip"
     with zipfile.ZipFile(file, "w") as target:
-        for source in (HERE / "face_live").iterdir():
+        for source in (HERE / "face_live").rglob("*"):
             if source.name == "blender_manifest.toml":
                 target.writestr(source.name, re.sub(r'(?m)^version = ".*"', f'version = "{version}"', source.read_text("utf-8")))
-            elif source.is_file() and source.suffix != ".blend":
-                target.write(source, source.name)
+            elif source.is_file() and source.suffix not in (".blend", ".pyc"):
+                target.write(source, source.relative_to(HERE / "face_live"))
     return file
 
 
@@ -77,8 +77,8 @@ bpy.context.preferences.system.use_online_access = True
 for GitHub.latest, newer in (("v1.9.0", ""), ("v1.8.9", ""), ("nightly", ""), ("", ""), ("v1.10.0", "1.10.0")):
     assert bpy.ops.face_live.update() == {"FINISHED"} and old.State.newer == newer, GitHub.latest
 refused("Could not reach GitHub")  # its file is missing
-(folder / "face_live-1.10.0.zip").write_bytes(b"broken")
-old.install_update(folder / "face_live-1.10.0.zip", "1.10.0")
+(folder / "AnimationNoPro-1.10.0.zip").write_bytes(b"broken")
+old.install_update(folder / "AnimationNoPro-1.10.0.zip", "1.10.0")
 assert old.State.message.startswith("Update failed: ") and old is addon() and old.update.VERSION == "1.9.0", "a broken file changes nothing"
 pack("1.10.0")
 assert bpy.ops.face_live.live() == {"FINISHED"} and old.State.server

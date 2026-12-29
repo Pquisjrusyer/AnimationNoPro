@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Face Live</title>
+<title>AnimationNoPro</title>
 <style>
   :root { --back: #14161a; --card: #1f232a; --line: #343a44; --text: #f2f4f7; --dim: #a9b1bd; --blue: #2f7df6; --red: #e5484d; --green: #3dd68c; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -55,7 +55,7 @@
   nav button.on svg { stroke: var(--blue); }
   .page { position: fixed; inset: 0; background: var(--back); overflow-y: auto; padding: 24px 20px; z-index: 2; }
   .page > div { max-width: 460px; margin: auto; display: grid; gap: 14px; }
-  #settings { bottom: 61px; }
+  #settings, #model { bottom: 61px; } #model .row { padding: 0; }
   #update { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px; background: var(--card); position: relative; z-index: 3; }
   #update span { flex: 1; } #update button { width: auto; min-height: 44px; } #later { background: none; }
   #version small { display: block; color: var(--dim); }
@@ -80,7 +80,7 @@
   #lessons { position: absolute; inset: auto 12px 12px; max-height: calc(100% - 24px); background: var(--card); border-radius: 18px; padding: 16px; z-index: 1; }
   #lessons button:not(.main) { background: var(--line); } main:has(#lessons:not([hidden])) #meters { display: none; }
   @media (orientation: landscape) and (max-height: 500px) {
-    nav button { flex-direction: row; min-height: 44px; } #settings { bottom: 45px; }
+    nav button { flex-direction: row; min-height: 44px; } #settings, #model { bottom: 45px; }
     #live { position: absolute; right: 0; top: 0; bottom: 45px; flex-direction: column; background: #0006; z-index: 1; }
     #live > * { flex: none; } #meters { bottom: 12px; } #flip { margin-right: 100px; } #lessons { right: 120px; }
   }
@@ -121,6 +121,7 @@
 <nav>
   <button data-tab="live" class="on"><svg viewBox="0 0 24 24"><path d="M3 7h12v10H3zM15 11l6-3v8l-6-3"/></svg>Live</button>
   <button data-tab="file"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM10 9l5 3-5 3z"/></svg>Video</button>
+  <button data-tab="model"><svg viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><circle cx="12" cy="13" r="1.5"/><path d="M12 6v5.5M12 8l-6 4M12 8l6 4M11 14l-3 7M13 14l3 7"/></svg>Model</button>
   <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Settings</button>
 </nav>
 
@@ -138,9 +139,29 @@
   <p>Only numbers about your face and arms are sent to Blender, never the picture. With Voice on, the sound of a recording is sent too.</p>
 </div></section>
 
+<section id="model" class="page" hidden><div>
+  <h1>Model</h1>
+  <p id="offline" role="status"></p>
+  <div id="rigging" style="display:grid;gap:10px" hidden>
+    <div class="item"><span id="who"></span></div>
+    <p id="work" role="status" hidden></p>
+    <button id="turn" class="main" hidden>Turn it to the front and use it</button>
+    <button id="use" class="main"></button>
+    <p>A model without bones is rigged first. Select all its parts in Blender: body, clothes, eyes, hair.</p>
+    <div class="row"><button data-sample="man">Sample man</button><button data-sample="woman">Sample woman</button></div>
+    <div id="controls" style="display:grid;gap:10px">
+      <h2>Rig</h2>
+      <div class="item"><span>Moved by</span><div class="choice"><button data-rig="mocap">Mocap</button><button data-rig="controls">Controls</button></div></div>
+      <button data-rig="bake">Copy the mocap to the controls</button>
+    </div>
+    <h2>Takes</h2>
+    <div id="takes" style="display:grid;gap:10px"></div>
+  </div>
+</div></section>
+
 <section id="connect" class="page"><div>
   <h1>Connect to Blender</h1>
-  <p>On the computer, open the <strong>Face Live</strong> panel in Blender and press <strong>Android App (Wi-Fi)</strong>. The phone must be on the same Wi-Fi.</p>
+  <p>On the computer, open the <strong>AnimationNoPro</strong> panel in Blender and press <strong>Android App (Wi-Fi)</strong>. The phone must be on the same Wi-Fi.</p>
   <button id="scan" class="main"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 8h3v3H8zM13 13h3v3h-3z"/></svg>Scan QR code</button>
   <p id="problem" class="error" role="alert" hidden></p>
   <div id="ask" class="item" hidden><span></span><button id="yes" class="main" style="width:auto">Connect</button></div>
@@ -226,7 +247,8 @@ async function send(data) {
     if (answer.app) offer(answer.app, `http://${link.address}/face_live.apk`);
     if (answer.rec !== recording) { recording = answer.rec; since = performance.now(); showRecording(); }
     if (answer.play !== playing || answer.take !== take) { playing = answer.play; take = answer.take; showReplay(); }
-    const text = answer.face ? answer.message : "Choose the face mesh in Blender";
+    if (data.hello) showModel(answer);
+    const text = answer.face ? answer.message : "Choose a model under Model";
     if (text !== told) { told = text; if (!/^(Receiving|Live$|Playing)/.test(text)) note("Blender: " + text, 5); }
   }
   if (status) setOnline(status === 200); else { setOnline(false); throw new Error("Lost the connection to Blender."); }
@@ -270,7 +292,7 @@ async function find() {
 
 async function pair(text) {
   const [, first, code, others] = text.match(LINK) ?? [];
-  if (!first) throw new Error("This is not the QR code from the Face Live panel.");
+  if (!first) throw new Error("This is not the QR code from the AnimationNoPro panel.");
   const port = first.split(":")[1];
   problem("");
   for (const address of [first, ...others.split(",").filter(Boolean).map(a => `${a}:${port}`)]) {
@@ -337,7 +359,7 @@ $("scan").onclick = async () => {
       pen.drawImage(video, 0, 0, w, h);
       const found = window.jsQR(pen.getImageData(0, 0, w, h).data, w, h)?.data;
       if (found && LINK.test(found)) text = found;
-      else if (found) note("That is another QR code. Use the one in the Face Live panel.");
+      else if (found) note("That is another QR code. Use the one in the AnimationNoPro panel.");
       await pause(60);
     }
     stopScan();
@@ -353,7 +375,7 @@ window.fromCable = async () => {
   if (kind === "usb") { connect("Connecting over USB..."); await pair(text).catch(e => problem(e.message)); }
   if (kind === "link") {
     connect();
-    if (!LINK.test(text)) return problem("This link does not come from Face Live.");
+    if (!LINK.test(text)) return problem("This link does not come from AnimationNoPro.");
     $("ask").firstElementChild.textContent = "Connect to Blender at " + text.split("#")[0] + "?";
     $("ask").hidden = false;
     $("yes").onclick = () => { $("ask").hidden = true; pair(text).catch(e => problem(e.message)); };
@@ -551,6 +573,58 @@ $("voice").onclick = async () => {
   saved.voice = !!mic; apply();
 };
 
+// --- model, rig and takes in Blender
+let job = null, asking = false;  // job: {id, then, since} while Blender works for this page
+function ask(text, tool, args, then) {
+  if (job) return;
+  const mine = job = { id: Math.floor(Math.random() * 1e9) + 1, then, since: performance.now() };
+  $("work").className = ""; showWork(text);
+  send({ tool, args, id: mine.id }).catch(error => { if (job === mine) finish(error.message); });
+}
+function showWork(text) {
+  $("work").textContent = text; $("work").hidden = !text;
+  document.querySelectorAll("#rigging button").forEach(b => { b.disabled = !!job; });
+}
+function finish(error) {
+  const { then } = job;
+  job = null;
+  $("work").className = error ? "error" : ""; showWork(error);
+  if (!error) then?.();
+}
+let shown = "";
+function showModel(answer) {
+  const { work, picked, rig, controls, takes } = answer;
+  $("rigging").hidden = !work;
+  $("offline").textContent = work ? "" : "Update AnimationNoPro in Blender to 0.11 or later to use this page.";
+  if (!work) return;
+  if (job && work.id === job.id && work.done) finish(work.error);
+  if (job && work.id !== job.id && performance.now() - job.since > 5000) finish("Blender did not get this. Try again.");
+  const now = JSON.stringify([answer.face, picked, answer.turn, rig, controls, takes, answer.take, answer.play]);
+  if (now === shown) return;  // do not replace a button under the finger
+  shown = now;
+  $("who").replaceChildren(answer.face || "No model chosen", Object.assign(document.createElement("small"), { textContent: rig ? "Bones: " + rig : "No bones" }));
+  $("turn").hidden = !answer.turn;
+  $("use").textContent = picked.length ? "Use " + picked[0] + (picked.length > 1 ? ` and ${picked.length - 1} more` : "") : "Use the selected model";
+  $("controls").hidden = controls === null;
+  document.querySelector("[data-rig=mocap]").classList.toggle("on", !controls);
+  document.querySelector("[data-rig=controls]").classList.toggle("on", !!controls);
+  $("takes").replaceChildren(...takes.map(([name, seconds]) => {
+    const on = answer.play && name === answer.take, button = Object.assign(document.createElement("button"), { className: "found", disabled: !!job });
+    button.append(name, Object.assign(document.createElement("small"), { textContent: on ? "Playing, tap to stop" : seconds + " s" }));
+    button.onclick = () => on ? (showWork(""), command("play")) : ask("Loading the take...", "play_take", { take: name });
+    return button;
+  }).reverse());
+  if (!takes.length) $("takes").innerHTML = "<p>None yet. Record one under Live.</p>";
+}
+setInterval(() => {
+  if (!$("model").hidden && !online) { $("rigging").hidden = true; $("offline").textContent = saved.link ? "Looking for Blender..." : "Connect to Blender first, under Settings."; }
+  if (!job && !$("model").hidden && saved.link && online || job && !asking) { asking = true; send({ hello: 1 }).catch(() => {}).finally(() => { asking = false; }); }
+}, 600);
+$("use").onclick = () => ask("Blender is working on the model. This can take a minute.", "rig", { action: "use" });
+$("turn").onclick = () => ask("Turning the model...", "rig", { action: "turn" }, () => $("use").onclick());
+document.querySelectorAll("[data-sample]").forEach(b => { b.onclick = () => ask("Loading the sample...", "sample", { character: b.dataset.sample }); });
+document.querySelectorAll("[data-rig]").forEach(b => { b.onclick = () => ask("Blender is working...", "rig", { action: b.dataset.rig }); });
+
 // --- lessons for the face
 const lessons = lessonSheet($("lessons"), tracker, () => { $("lessons").hidden = true; });
 $("teach").onclick = $("teachfile").onclick = () => { lessons.show(); $("lessons").hidden = false; };
@@ -597,8 +671,8 @@ $("process").onclick = async () => {
 function tab(name) {
   if (busy) return note("Stop processing first.", 3);
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
-  $("settings").hidden = name !== "settings";
-  if (name === "settings") return;
+  $("settings").hidden = name !== "settings"; $("model").hidden = name !== "model";
+  if (name === "settings" || name === "model") return;
   const changed = name !== mode || !video.srcObject && name === "live";
   mode = name;
   document.body.classList.toggle("file", name === "file");
@@ -624,7 +698,7 @@ window.goBack = () => {
   if (scanning) scanning = false;
   else if (!$("lessons").hidden) { $("lessons").hidden = true; lessons.stop(); }
   else if (!$("connect").hidden && saved.link) $("connect").hidden = true;
-  else if (!$("settings").hidden || mode === "file" && $("connect").hidden) tab("live");
+  else if (!$("settings").hidden || !$("model").hidden || mode === "file" && $("connect").hidden) tab("live");
   else return false;
   return true;
 };

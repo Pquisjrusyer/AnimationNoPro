@@ -10,7 +10,7 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" />
     <!-- Clear text: Blender is reached by address on the local network, where no certificate can exist. -->
-    <application android:label="Face Live" android:icon="@drawable/icon" android:theme="@style/App"
+    <application android:label="AnimationNoPro" android:icon="@drawable/icon" android:theme="@style/App"
         android:usesCleartextTraffic="true" android:allowBackup="false">
         <activity android:name=".Main" android:exported="true" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density">

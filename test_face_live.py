@@ -323,7 +323,7 @@ def use(tool, **args):
     return json.loads(result["content"][0]["text"]), result["content"][1:]
 
 
-assert ask("initialize", protocolVersion="2025-06-18")["serverInfo"]["name"] == "face-live"
+assert ask("initialize", protocolVersion="2025-06-18")["serverInfo"]["name"] == "animationnopro"
 assert len(ask("tools/list")["tools"]) == len(remote.TOOLS)
 for bad in (("nope", {}), ("setup", {"face": "Missing"}), ("process_video", {"path": __file__}), ("place_landmarks", {})):
     assert ask("tools/call", name=bad[0], arguments=bad[1])["isError"], bad

@@ -22,7 +22,7 @@ def newer():
 
 
 def download(version, folder):
-    file = Path(folder) / f"face_live-{version}.zip"
+    file = Path(folder) / f"AnimationNoPro-{version}.zip"
     with urllib.request.urlopen(f"{SITE}/{REPO}/releases/download/v{version}/{file.name}", timeout=30) as source, file.open("wb") as target:
         shutil.copyfileobj(source, target)
     return file

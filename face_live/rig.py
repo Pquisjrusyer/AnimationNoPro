@@ -116,8 +116,8 @@ def build(context, face, extra=()):
         low = Vector([min(m[a] for m in marks) for a in range(3)])
         high = Vector([max(m[a] for m in marks) for a in range(3)])
     unit = max(high.z - low.z, 1e-3) / 12
-    data = bpy.data.armatures.new("FaceLive Rig")
-    rig = bpy.data.objects.new("FaceLive Rig", data)
+    data = bpy.data.armatures.new("Face Controls")
+    rig = bpy.data.objects.new("Face Controls", data)
     context.scene.collection.objects.link(rig)
     rig.matrix_world = Matrix.LocRotScale(
         Vector((high.x + unit * 9, low.y, (low.z + high.z) / 2)), None, Vector((unit,) * 3)

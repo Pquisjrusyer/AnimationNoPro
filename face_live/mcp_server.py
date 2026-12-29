@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""MCP server (stdio) that lets Claude use Face Live in a running Blender. Standard library only."""
+"""MCP server (stdio) that lets Claude use AnimationNoPro in a running Blender. Standard library only."""
 import json
 import sys
 import tomllib
@@ -65,12 +65,18 @@ TOOLS = [
          ["path"], path=STR, neutral_time=NUM, audio=BOOL,
          region={"type": "array", "items": NUM, "minItems": 3, "maxItems": 3}),
     tool("live", "Live capture: open_page opens the capture page (the user picks the camera or window there), android shows a QR "
-         "code for the Face Live app, iphone listens to Live Link Face or iFacialMocap (address: the iPhone's, needed for "
+         "code for the AnimationNoPro app, iphone listens to Live Link Face or iFacialMocap (address: the iPhone's, needed for "
          "iFacialMocap), neutral takes the relaxed pose, record starts or stops recording, play plays the chosen take or goes back to live.", ["command"], address=STR,
          command={"type": "string", "enum": ["open_page", "android", "iphone", "neutral", "record", "play"]}),
     tool("take_summary", "Range, median and peak time of every channel in a take, to judge the capture.", take=STR),
     tool("retarget", "Bake a stored take on the current model with the current settings. Previous animation stays as a separate "
          "action.", take=STR, start_frame={"type": "integer"}),
+    tool("play_take", "Play a stored take on the current model, over and over. live(play) goes back to the live face.", take=STR),
+    tool("rig", "Give a model of the user bones, weights and controls, and use it for capture. objects: all its meshes (body, clothes, "
+         "eyes, hair), otherwise the ones selected in Blender. use: makes the model the one that is captured, and rigs it first when it "
+         "has no bones. turn: turns it to the front (-Y), when use says that it faces another way. controls, mocap: what moves the "
+         "model. bake: puts the captured motion on the controls, to change it by hand.", ["action"], objects={"type": "array", "items": STR},
+         action={"type": "string", "enum": ["use", "turn", "controls", "mocap", "bake"]}),
     tool("control_rig", "create: slider rig for hand animation, existing animation moves onto it. bake_and_remove: back to plain "
          "shape keys for export.", ["action"], action={"type": "string", "enum": ["create", "bake_and_remove"]}),
 ]
@@ -88,7 +94,7 @@ def call(name, args):
         with opener.open(request, timeout=190) as response:
             answer = json.loads(response.read())
     except (OSError, ValueError, KeyError) as error:
-        answer = {"error": f"Blender did not answer ({error}). In Blender, open the Face Live panel and press "
+        answer = {"error": f"Blender did not answer ({error}). In Blender, open the AnimationNoPro panel and press "
                            "'Connect Claude'."}
     if "error" in answer:
         return {"content": [{"type": "text", "text": answer["error"]}], "isError": True}
@@ -104,7 +110,7 @@ def handle(message):
     method, params = message.get("method"), message.get("params") or {}
     if method == "initialize":
         return {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
-                "serverInfo": {"name": "face-live", "version": VERSION},
+                "serverInfo": {"name": "animationnopro", "version": VERSION},
                 "instructions": "Face mocap in Blender. Usual order: status, setup, capture, place_landmarks, "
                                 "generate_shape_keys (or generate_bone_poses), capture each main expression and adjust it, process_video, "
                                 "take_summary, capture a few frames, retarget after changing settings."}

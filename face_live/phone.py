@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Local network server for the Face Live phone app.
+"""Local network server for the AnimationNoPro phone app.
 
 Unlike the server in live.py, other devices can reach this one, so it only offers what the app needs:
 a page to install the app, pairing with a code shown in Blender, and face data from paired phones.
@@ -20,9 +20,9 @@ APK = Path(__file__).with_name("face_live.apk")
 PAIRED = Path.home() / ".face_live" / "phones.json"  # hashes of the keys given to paired phones
 PORT = 8766  # the app looks for Blender here
 PAGE = """<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Face Live</title><body style="font:18px system-ui;background:#14161a;color:#eee;padding:32px;max-width:28em;margin:auto">
+<title>AnimationNoPro</title><body style="font:18px system-ui;background:#14161a;color:#eee;padding:32px;max-width:28em;margin:auto">
 <style>a{display:block;background:#2f7df6;color:#fff;padding:16px;border-radius:12px;text-align:center;text-decoration:none}</style>
-<h1>Face Live</h1><h2>1. Install</h2><p><a href="/face_live.apk">Download the app</a></p>
+<h1>AnimationNoPro</h1><h2>1. Install</h2><p><a href="/face_live.apk">Download the app</a></p>
 <p>For Android. It asks once to allow installs from your browser, because the app does not come from the Play Store.</p>
 <h2>2. Connect</h2><p id="open">Open the app and scan the QR code shown in Blender.</p>
 <script>
@@ -57,9 +57,12 @@ class PhoneHandler(Handler):
         if digest(self.path[1:]) not in server.paired:
             return 403, {}
         server.seen = time.monotonic()
-        if data != {"hello": 1}:
+        answer = {"name": server.name, "app": server.app}
+        if data == {"hello": 1}:
+            answer |= server.feed.more()
+        else:
             server.feed.accept(data)
-        return 200, server.feed.state() | {"name": server.name, "app": server.app}
+        return 200, server.feed.state() | answer
 
 
 class PhoneServer(ThreadingHTTPServer):

@@ -26,13 +26,13 @@ for part in [name for name in sys.modules if name.startswith(__name__ + ".")]:
     del sys.modules[part]
     globals().pop(part.rpartition(".")[2], None)
 
-from . import body, bones, iphone, live, mcp_server, phone, qr, remote, rig, shapes, update
+from . import autorig, body, bones, iphone, live, mcp_server, phone, qr, remote, rig, shapes, update
 
 
 class State:
     server = None
     phone = None  # iphone.Receiver, while an iPhone may send
-    app = None  # phone.PhoneServer, while the Face Live app may connect
+    app = None  # phone.PhoneServer, while the AnimationNoPro app may connect
     pictures = None  # previews collection with the QR code for the app
     sequence = 0  # frames received
     # "turns" are {"head": rotation, the joints named in body.py, and "step.L", "step.R": where the ankles are}
@@ -376,14 +376,14 @@ def bake_bones(props, rows, frames):
 
 # --- takes: the raw capture, kept in the .blend so it can be retargeted again ------------------
 
-TAKE_PREFIX = "FaceLive take"
+TAKE_PREFIX = "FaceLive take"  # name of old takes
 
 
 def store_take(frames, neutral):
     """frames: [(seconds, values, turns)]"""
     line = lambda *row: json.dumps(row, separators=(",", ":"))
     pack = lambda turns: {n: [round(v, 6) for v in q] for n, q in turns.items()}
-    text = bpy.data.texts.new(TAKE_PREFIX)
+    text = bpy.data.texts.new("Take")
     text.use_fake_user = True
     text["face_live_seconds"] = float(frames[-1][0] - frames[0][0])
     text.from_string("\n".join(
@@ -492,6 +492,7 @@ def play(scene, on):
     """Play the take on the model, over and over, or go back to the live face."""
     props, text = scene.face_live, scene.face_live.take
     if on:
+        autorig.free(props.head)
         start, end = show_take(scene, text)
         scene.use_preview_range = True
         scene.frame_preview_start, scene.frame_preview_end = start, end
@@ -532,6 +533,7 @@ def toggle_record(scene):
     server = State.server
     if State.take is None:
         play(scene, False)
+        autorig.free(scene.face_live.head)
         State.take, State.recorded = [], None
         server.voices.clear()
         server.recording = True
@@ -558,6 +560,9 @@ def tick():
     server.take = props.take.name if props.take else ""
     server.fps, server.message, server.playing = scene_fps(scene), State.message, State.playing
     server.face = props.face.name if props.face else ""
+    if State.app:
+        server.details = autorig.for_phone(scene) | {
+            "takes": [[t.name, round(t.get("face_live_seconds", 0), 1)] for t in bpy.data.texts if is_take(None, t)]}
     fresh = [server.frames.popleft() for _ in range(len(server.frames))]
     for arrived, values, matrix, pose in fresh:
         State.raw = (values, read_turns(matrix, pose))
@@ -863,6 +868,22 @@ def hide_default_cube(scene):
         cube.hide_render = True
 
 
+def use_model(scene, meshes, face, head, bone):
+    """Capture this model from now on."""
+    props = scene.face_live
+    play(scene, False)
+    if props.face != face:
+        props.channels.clear()
+    props.face, props.head, props.head_bone, props.body = face, head, bone, True
+    for part in ("eye_left", "eye_right", "teeth", "tongue"):
+        if getattr(props, part) not in meshes:
+            setattr(props, part, None)
+    State.smooth, State.rest = None, {}
+    for collection in scene.collection.children:  # a sample would stand in the same place
+        if collection.get("face_live_sample") and face.name not in collection.all_objects:
+            collection.hide_viewport = collection.hide_render = True
+
+
 def add_sample(scene, kind):
     """Bring in a sample character, or show the one that is there, and choose it as the model."""
     props, wanted = scene.face_live, None
@@ -1049,7 +1070,7 @@ def blender_python():
 
 
 class FACELIVE_OT_claude(bpy.types.Operator):
-    """Let Claude control Face Live on this computer, and copy the setup command to the clipboard (run it once)"""
+    """Let Claude control AnimationNoPro on this computer, and copy the setup command to the clipboard (run it once)"""
     bl_idname = "face_live.claude"
     bl_label = "Connect Claude"
 
@@ -1070,7 +1091,7 @@ class FACELIVE_OT_claude(bpy.types.Operator):
             return {"CANCELLED"}
         server.control = token
         context.window_manager.clipboard = (
-            f'claude mcp add --scope user face-live "{blender_python()}" "{mcp_server.__file__}"'
+            f'claude mcp add --scope user animationnopro "{blender_python()}" "{mcp_server.__file__}"'
         )
         self.report({"INFO"}, "Claude may connect. First time: paste the clipboard into a terminal, then restart Claude")
         return {"FINISHED"}
@@ -1126,7 +1147,7 @@ def start_app():
 
 
 class FACELIVE_OT_app(bpy.types.Operator):
-    """Start Live and show a QR code. Scan it with the Face Live app to connect over Wi-Fi, or with the phone's camera to get the app"""
+    """Start Live and show a QR code. Scan it with the AnimationNoPro app to connect over Wi-Fi, or with the phone's camera to get the app"""
     bl_idname = "face_live.app"
     bl_label = "Android App (Wi-Fi)"
 
@@ -1142,12 +1163,12 @@ class FACELIVE_OT_app(bpy.types.Operator):
         except OSError as error:
             self.report({"ERROR"}, f"Could not open port {phone.PORT}: {error}")
             return {"CANCELLED"}
-        self.report({"INFO"}, "Scan the QR code in the panel with the Face Live app. No app yet? Scan it with the phone's camera")
+        self.report({"INFO"}, "Scan the QR code in the panel with the AnimationNoPro app. No app yet? Scan it with the phone's camera")
         return {"FINISHED"}
 
 
 class FACELIVE_OT_android(bpy.types.Operator):
-    """Connect the Android phone on the USB cable: installs or updates the Face Live app, opens it and pairs it (needs USB debugging)"""
+    """Connect the Android phone on the USB cable: installs or updates the AnimationNoPro app, opens it and pairs it (needs USB debugging)"""
     bl_idname = "face_live.android"
     bl_label = "Android App (USB)"
 
@@ -1160,7 +1181,7 @@ class FACELIVE_OT_android(bpy.types.Operator):
             return {"CANCELLED"}
         adb = context.scene.face_live.adb or shutil.which("adb")
         if not adb:
-            self.report({"ERROR"}, "adb was not found. Set the path to adb in the Face Live panel")
+            self.report({"ERROR"}, "adb was not found. Set the path to adb in the AnimationNoPro panel")
             return {"CANCELLED"}
 
         def run(*args, timeout=20):
@@ -1185,7 +1206,7 @@ class FACELIVE_OT_android(bpy.types.Operator):
         except (OSError, subprocess.TimeoutExpired) as error:
             self.report({"ERROR"}, f"Android phone: {error}")
             return {"CANCELLED"}
-        self.report({"INFO"}, "Opened the Face Live app on the phone")
+        self.report({"INFO"}, "Opened the AnimationNoPro app on the phone")
         return {"FINISHED"}
 
 
@@ -1725,7 +1746,7 @@ def install_update(file, version):
 
 
 class FACELIVE_OT_update(bpy.types.Operator):
-    """Look for a newer Face Live on GitHub, then install it. Stops Live; your scene, takes and settings stay"""
+    """Look for a newer AnimationNoPro on GitHub, then install it. Stops Live; your scene, takes and settings stay"""
     bl_idname = "face_live.update"
     bl_label = "Check for Updates"
 
@@ -1740,7 +1761,7 @@ class FACELIVE_OT_update(bpy.types.Operator):
         try:
             if not State.newer:
                 State.newer = update.newer()
-                self.report({"INFO"}, f"Face Live {State.newer} is ready" if State.newer else "Face Live is up to date")
+                self.report({"INFO"}, f"AnimationNoPro {State.newer} is ready" if State.newer else "AnimationNoPro is up to date")
                 return {"FINISHED"}
             # shortcut: Blender waits during the download (6 MB), use a thread when the add-on gets much bigger
             file = update.download(State.newer, bpy.app.tempdir)
@@ -1748,7 +1769,7 @@ class FACELIVE_OT_update(bpy.types.Operator):
             self.report({"ERROR"}, f"Could not reach GitHub: {error}")
             return {"CANCELLED"}
         bpy.app.timers.register(partial(install_update, file, State.newer))
-        self.report({"INFO"}, f"Installing Face Live {State.newer}")
+        self.report({"INFO"}, f"Installing AnimationNoPro {State.newer}")
         return {"FINISHED"}
 
 
@@ -1859,10 +1880,10 @@ class FaceLiveProps(bpy.types.PropertyGroup):
 
 
 class FACELIVE_PT_panel(bpy.types.Panel):
-    bl_label = "Face Live"
+    bl_label = "AnimationNoPro"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Face Live"
+    bl_category = "AnimationNoPro"
 
     def draw(self, context):
         p = context.scene.face_live
@@ -1872,7 +1893,7 @@ class FACELIVE_PT_panel(bpy.types.Panel):
 
         if State.newer:
             box = layout.box()
-            box.label(text=f"Face Live {State.newer} is ready", icon="IMPORT")
+            box.label(text=f"AnimationNoPro {State.newer} is ready", icon="IMPORT")
             box.operator("face_live.update", text="Update")
 
         box = layout.box()
@@ -1880,6 +1901,7 @@ class FACELIVE_PT_panel(bpy.types.Panel):
         row = box.row(align=True)
         row.operator("face_live.sample", text="Sample Man").kind = "man"
         row.operator("face_live.sample", text="Sample Woman").kind = "woman"
+        box.operator("autorig.use", icon="USER")
         for name in ("face", "eye_left", "eye_right", "teeth", "tongue", "head"):
             box.prop(p, name)
         armature = p.head if p.head and p.head.type == "ARMATURE" else None
@@ -1887,8 +1909,13 @@ class FACELIVE_PT_panel(bpy.types.Panel):
             box.prop_search(p, "head_bone", armature.data, "bones")
             box.prop(p, "body")
 
+        header, box = layout.panel("face_live_autorig")
+        header.label(text="2. Rig")
+        if box:
+            autorig.draw(box, context.scene.autorig)
+
         header, box = layout.panel("face_live_keys", default_closed=True)  # only for your own model
-        header.label(text="2. Shape Keys or Bone Poses")
+        header.label(text="3. Shape Keys or Bone Poses")
         if box:
             placed = len(landmark_empties(p.face)) if p.face else 0
             box.operator("face_live.landmarks", text=f"Place Landmarks ({placed}/{len(shapes.LANDMARKS)})")
@@ -1899,7 +1926,7 @@ class FACELIVE_PT_panel(bpy.types.Panel):
                 box.operator("face_live.bone_poses")
 
         header, box = layout.panel("face_live_expressions", default_closed=True)  # only for your own model
-        header.label(text="3. Expressions")
+        header.label(text="4. Expressions")
         if box:
             column = box.column()
             column.enabled = not State.edit
@@ -1926,7 +1953,7 @@ class FACELIVE_PT_panel(bpy.types.Panel):
                     box.prop(p.custom[p.custom_index], name)
 
         box = layout.box()
-        box.label(text="4. Capture")
+        box.label(text="5. Capture")
         box.operator("face_live.video", icon="FILE_MOVIE")
         box.operator("face_live.browser")
         box.operator("face_live.app")
@@ -1936,7 +1963,7 @@ class FACELIVE_PT_panel(bpy.types.Panel):
                 column.label(text="Phone connected", icon="CHECKMARK")
             else:
                 column.template_icon(State.pictures["qr"].icon_id, scale=10)
-                column.label(text="Scan with the Face Live app,")
+                column.label(text="Scan with the AnimationNoPro app,")
                 column.label(text="or with the camera to get the app")
                 column.label(text=f"Address: {State.app.addresses[0]}   Code: {State.app.code}")
         box.operator("face_live.android")
@@ -1960,7 +1987,7 @@ class FACELIVE_PT_panel(bpy.types.Panel):
             box.label(text=State.message)
 
         box = layout.box()
-        box.label(text="5. Takes")
+        box.label(text="6. Takes")
         row = box.row()
         row.template_list("FACELIVE_UL_takes", "", bpy.data, "texts", p, "take_index", rows=3)
         row.column(align=True).operator("face_live.take_remove", text="", icon="TRASH")
@@ -1975,16 +2002,16 @@ class FACELIVE_PT_panel(bpy.types.Panel):
         box.operator("face_live.retarget")
 
         box = layout.box()
-        box.label(text="6. Control Rig")
+        box.label(text="7. Face Controls")
         box.operator("face_live.rig_bake" if active_rig(p) else "face_live.rig")
 
         box = layout.box()
-        box.label(text="7. Claude")
+        box.label(text="8. Claude")
         connected = bool(State.server and State.server.control)
         box.operator("face_live.claude", text="Claude Is Connected" if connected else "Connect Claude")
 
         box = layout.box()
-        box.label(text=f"8. Version {update.VERSION}")
+        box.label(text=f"9. Version {update.VERSION}")
         if not State.newer:
             box.operator("face_live.update")
 
@@ -2002,6 +2029,7 @@ def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.face_live = PointerProperty(type=FaceLiveProps)
+    autorig.register()
     bpy.app.handlers.load_post.append(forget_edit)
     if bpy.app.online_access and not bpy.app.background:
         threading.Thread(target=look_for_update, daemon=True).start()
@@ -2011,6 +2039,7 @@ def unregister():
     stop_live()
     State.edit = None
     bpy.app.handlers.load_post.remove(forget_edit)
+    autorig.unregister()
     del bpy.types.Scene.face_live
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

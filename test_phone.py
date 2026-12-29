@@ -104,6 +104,31 @@ assert json.loads(http(key, {"hello": 1})[1])["rec"] is True
 http(key, {"cmd": "record"})
 assert wait(lambda: State.take is None and State.playing) and face_live.tick() and json.loads(http(key, {"hello": 1})[1])["take"]
 assert http(key, {"cmd": "play"})[0] == 200 and wait(lambda: not State.playing)
+
+# The Model page: only the tools made for it, and it learns how they ended.
+def ask(tool, number, **args):
+    assert http(key, {"tool": tool, "args": args, "id": number})[0] == 200
+    if number == 1:
+        assert json.loads(http(key, {"hello": 1})[1])["work"] == {"id": 1, "done": False, "error": ""}
+    assert wait(lambda: State.server.work[1][2].is_set(), 60) and face_live.tick()
+    answer = json.loads(http(key, {"hello": 1})[1])
+    assert answer["work"]["id"] == number and answer["work"]["done"]
+    return answer
+
+
+for bad in ({"tool": "setup", "args": {}, "id": 1}, {"tool": "rig", "args": 1, "id": 1}, {"tool": "rig", "args": {}}):
+    assert http(key, bad)[0] == 400 and not State.server.calls, bad
+for obj in bpy.context.view_layer.objects:
+    obj.select_set(False)
+answer = ask("rig", 1, action="use")
+assert answer["work"]["error"].startswith("Select the meshes") and answer["picked"] == [] and answer["controls"] is None and not answer["turn"]
+assert "action must be" in ask("rig", 2, action="delete")["work"]["error"] and "No take named" in ask("play_take", 3, take="x")["work"]["error"]
+answer = ask("sample", 4, character="man")
+assert not answer["work"]["error"] and answer["face"] == "Sample Man" and answer["rig"] and len(answer["takes"]) == 1
+name = answer["takes"][0][0]
+assert ask("play_take", 5, take=name)["play"] and State.playing
+face_live.play(bpy.context.scene, False)
+props.face = face
 # The app finds Blender by asking the network.
 sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sender.settimeout(3)

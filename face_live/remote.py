@@ -3,14 +3,14 @@
 import base64
 import math
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Quaternion, Vector
 
-from . import bones, shapes
+from . import autorig, bones, shapes
 
 # view: (axis to the right in the picture, direction the camera looks)
 VIEWS = {"front": (Vector((1, 0, 0)), Vector((0, 1, 0))), "left": (Vector((0, 1, 0)), Vector((-1, 0, 0))),
@@ -397,6 +397,23 @@ def set_channels(args):
             "channels": {c.name: {"target": c.target, "gain": round(c.gain, 3)} for c in p.channels}}
 
 
+def rig(args):
+    action, p = args["action"], bpy.context.scene.autorig
+    windows = bpy.context.window_manager.windows
+    with bpy.context.temp_override(window=windows[0]) if windows else nullcontext():  # a timer has no window
+        if args.get("objects"):
+            meshes = [find(name, "MESH") for name in args["objects"]]
+            autorig.build.select(bpy.context, meshes[0], meshes)
+        if action in ("controls", "mocap"):
+            if not p.skeleton or autorig.build.follows_controls(p.skeleton) != (action == "controls"):
+                run(bpy.ops.autorig.follow)
+        elif action in ("use", "turn", "bake"):
+            run(getattr(bpy.ops.autorig, action))
+        else:
+            raise ValueError("action must be use, turn, controls, mocap or bake")
+    return {"found": p.note, "skeleton": p.skeleton.name if p.skeleton else None} | status({})["model"]
+
+
 def process_video(args):
     addon().start_video(bpy.context, args["path"], args.get("neutral_time"), args.get("region"), args.get("audio", True))
     return {"message": "Started in the browser. Poll status until job.state is done or error"}
@@ -411,7 +428,7 @@ def live(args):
         server.commands.append(command)
     elif command == "android":
         face_live.start_app()
-        message = ("Ask the user to scan the QR code in the Face Live panel with the Face Live app, on the same Wi-Fi. "
+        message = ("Ask the user to scan the QR code in the AnimationNoPro panel with the AnimationNoPro app, on the same Wi-Fi. "
                    "Without the app, the phone's camera opens the download page from the same code")
     elif command == "iphone":
         p = bpy.context.scene.face_live
@@ -442,6 +459,17 @@ def retarget(args):
     return {"message": "Baked. Check a few frames with capture(frame_number=...)"}
 
 
+def play_take(args):
+    face_live, scene = addon(), bpy.context.scene
+    need_face()
+    if face_live.State.take is not None:
+        raise ValueError("Stop the recording first")
+    pick_take(args)
+    face_live.play(scene, False)
+    face_live.play(scene, True)
+    return {"message": "Playing"}
+
+
 def take_summary(args):
     frames, neutral = addon().load_take(pick_take(args))
     columns = {n: np.array([v.get(n, 0.0) for _, v, _ in frames]) for n in shapes.ARKIT}
@@ -466,7 +494,7 @@ def control_rig(args):
 TOOLS = {f.__name__: f for f in (
     status, setup, sample, capture, place_landmarks, generate_shape_keys, adjust_expression, generate_bone_poses,
     adjust_bone_pose, custom_expression, set_channels,
-    process_video, live, retarget, take_summary, control_rig,
+    process_video, live, retarget, play_take, take_summary, control_rig, rig,
 )}
 READ_ONLY = {"status", "capture", "take_summary", "live", "process_video"}
 
@@ -483,7 +511,7 @@ def call(name, args):
         return {"error": str(error)}
     if name not in READ_ONLY:
         try:
-            bpy.ops.ed.undo_push(message=f"Claude: {name}")
+            bpy.ops.ed.undo_push(message=f"AnimationNoPro: {name}")
         except RuntimeError:
             pass  # no undo stack in background mode
     return {"result": result}

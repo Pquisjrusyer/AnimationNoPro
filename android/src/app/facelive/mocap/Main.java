@@ -183,7 +183,7 @@ public final class Main extends Activity {
         try {
             Link.download(url, file);
             PackageInfo next = getPackageManager().getPackageArchiveInfo(file.getPath(), 0);
-            if (next == null || !getPackageName().equals(next.packageName)) return "The download is not the Face Live app.";
+            if (next == null || !getPackageName().equals(next.packageName)) return "The download is not the AnimationNoPro app.";
             if (next.versionCode <= getPackageManager().getPackageInfo(getPackageName(), 0).versionCode)
                 return "The new version is not ready to download yet. Try again in a few minutes.";
             // A task of its own: this app is closed while it is replaced, the installer then offers to open it.

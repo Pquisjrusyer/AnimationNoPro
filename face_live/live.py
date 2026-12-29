@@ -21,6 +21,7 @@ from .shapes import ARKIT
 
 FILES = {"tracker.js": "text/javascript; charset=utf-8", "lessons.js": "text/javascript; charset=utf-8", "lessons.webp": "image/webp"}
 COMMANDS = {"neutral", "record", "play"}
+PHONE_TOOLS = {"sample", "rig", "play_take"}  # what the app may ask for, see remote.py
 LONGEST = 1200  # seconds of voice kept for one take
 
 
@@ -79,6 +80,8 @@ class Server(ThreadingHTTPServer):
         self.page_seen = 0.0
         self.control = None  # second token, for Claude; None while that connection is off
         self.calls = deque()  # [tool, args, Event, answer]
+        self.details = {}  # model, rig and takes for the app, kept current by Blender's main thread
+        self.work = None  # what the app asked for last: (its number, the item in calls)
         self.lock = threading.Lock()
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -140,6 +143,12 @@ class Server(ThreadingHTTPServer):
             self.commands.append(data["cmd"])
         elif "take" in data:
             self.upload(data)
+        elif "tool" in data:  # may take longer than a phone waits for an answer, so it looks for the end in more()
+            if data["tool"] not in PHONE_TOOLS or not isinstance(data.get("args"), dict) or not isinstance(data.get("id"), int):
+                raise ValueError("bad call")
+            item = [data["tool"], data["args"], threading.Event(), None]
+            self.work = data["id"], item
+            self.calls.append(item)
         else:
             clock = data.get("clock")
             if clock is not None and not (isinstance(clock, (int, float)) and math.isfinite(clock)):
@@ -151,6 +160,12 @@ class Server(ThreadingHTTPServer):
 
     def state(self):
         return {"rec": self.recording, "play": self.playing, "take": self.take, "fps": self.fps, "face": self.face, "message": self.message}
+
+    def more(self):
+        """What the Model page of the app shows."""
+        number, item = self.work or (0, None)
+        done = bool(item and item[2].is_set())
+        return self.details | {"work": {"id": number, "done": done, "error": item[3].get("error", "").removeprefix("Error: ").strip() if done else ""}}
 
     def upload(self, data):
         frames = [parse_timed(f) for f in data["take"]] if isinstance(data["take"], list) else []

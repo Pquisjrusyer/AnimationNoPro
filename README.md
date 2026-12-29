@@ -1,27 +1,47 @@
-# Face Live
+# AnimationNoPro
 
-Motion capture of face, head, body, arms, hands, fingers, legs and feet for Blender 4.5 and later (tested on 5.0.1, 5.2 and 5.3), with its own Android app and two ready characters.
+Rigging, motion capture and animation in one Blender add-on with one panel, for Blender 4.5 and later (tested on 5.0.1, 5.2 and 5.3). It finds the joints of your model, rigs it and paints its weights, then captures face, head, body, arms, hands, fingers, legs and feet with its own Android app, a webcam or a video. Two ready characters are included. Until version 0.10 it was called Face Live.
 
 ## Install, update, uninstall
-- **Install:** download the `face_live` zip of the [latest release](https://github.com/Pquisjrusyer/AnimationNoPro/releases/latest), then Preferences > Get Extensions > Install from Disk. The **Face Live** panel is in the 3D View sidebar (N key).
-- **Android app:** download [face_live.apk](https://github.com/Pquisjrusyer/AnimationNoPro/releases/latest/download/face_live.apk) on the phone, open it and allow the installation. Or get it from Blender by QR code, see below.
+- **Install:** download the `AnimationNoPro` zip of the [latest release](https://github.com/Pquisjrusyer/AnimationNoPro/releases/latest), then Preferences > Get Extensions > Install from Disk. The **AnimationNoPro** panel is in the 3D View sidebar (N key).
+- **Android app:** download [AnimationNoPro.apk](https://github.com/Pquisjrusyer/AnimationNoPro/releases/latest/download/AnimationNoPro.apk) on the phone, open it and allow the installation. Or get it from Blender by QR code, see below.
 - **Update:** when a newer version is on GitHub, an **Update** button appears at the top of the panel. **Check for Updates** is at the bottom. Both need Preferences > System > Network > Allow Online Access. Live stops, the scene and its takes stay. The add-on looks once when Blender starts. The phone app has its own button, see below.
-- **Uninstall:** Preferences > Get Extensions > Installed > Face Live > arrow on the right > Uninstall. The Add-ons tab only switches extensions on and off.
+- **Uninstall:** Preferences > Get Extensions > Installed > AnimationNoPro > arrow on the right > Uninstall. The Add-ons tab only switches extensions on and off.
 
 ## Quick start with a sample character
-1. In the **Face Live** panel press **Sample Man** or **Sample Woman**.
+1. In the **AnimationNoPro** panel press **Sample Man** or **Sample Woman**.
 2. Press **Android App (Wi-Fi)** and connect the phone (see below). The character now moves with your face and head.
 3. In the app turn on **Body** for the whole body, arms, hands and fingers and **Voice** to record your voice. Press **Teach** once, so that cheeks, nose, jaw and tongue are captured too (see below). Look relaxed into the camera and press **Neutral**. With Body on a countdown gives you time to step back: stand straight, with your feet in the picture.
 4. Press the red button, act, press it again. The take plays at once, over and over, with your voice. **Back to live** in the app or in Blender returns to the live face.
 5. Every recording is kept in the list under **Takes**: click to choose, double-click to rename, the trash button deletes. **Export Video** saves the chosen take as MP4 with its voice, seen the way the 3D View shows it.
 
-## Workflow with your own model
+## Your own model
+Select all meshes of the model (body, clothes, eyes, hair) and press **Use My Model**. A model without bones is rigged first, one that has a rig keeps it. Then it is ready for capture: connect the phone and turn on **Body**. For the face go on with section 3 of the panel, unless the model has ARKit shape keys.
+
+### Auto rig
+**Auto Rig** looks at the shape of the model and says what it is: a human, an animal with four legs, a bust (head and shoulders) or a prop. It finds the joints, makes a clean skeleton with the bone names of Unreal, paints the weights on all selected meshes (at most 4 bones per point, as games want it) and builds the controls with Rigify: IK and FK arms and legs, spine, head and fingers. It takes about 10 seconds.
+
+- **Controls** and **Mocap** choose what moves the model: your hand or the capture. Playing a take or recording switches to Mocap.
+- **Mocap to Controls** copies the captured motion to the FK controls, one key per frame, so you can change it by hand. The take stays.
+- **Turn to Front** appears when the model does not look along -Y.
+- **Step by Step** does the same in parts: choose another type of rig, **Move Joints** where they are not right (the other side follows), then **Paint Weights** and **Build Controls** again. The motion on the controls stays.
+
+It works best with a standing human in A or T pose, arms and fingers apart. Measured on 36 human bodies of different build and 20 cartoon bodies, for which the true joints are known: most joints were off by 0.5 to 1.6 % of the height, the worst by 4.6 %. The painted weights moved the skin by 0.15 % of the height away from the hand-made ones on average. Good to know:
+
+- Animals are a starting point: it was only tested with simple animal shapes, check the joints. Birds, and models with more or fewer than four legs, are not known.
+- Fingers that touch each other are not found, the hand is then one piece.
+- Hair, eyes and hats follow the head as one piece. There are no bones for jaw, eyes, hair or skirts.
+- After Mocap to Controls the joints are exactly where they were, but a limb may be twisted differently around its own axis, by up to 25 degrees in extreme poses.
+- Rigify comes with Blender. Building the controls switches it on in your preferences.
+
+## Every step
 1. **Model:** choose the face mesh (facing -Y), and the eyes, lower teeth and tongue if they are separate objects. For head rotation choose the head object, or the armature and its head bone. With an armature, **Move Body** also moves neck and spine with the head, and shoulders, arms, hands, fingers, hips, legs and feet with the camera. It knows the bone names of Unreal, Mixamo, Rigify, MakeHuman, Character Creator and VRoid rigs. Bones driven by a control rig do not follow; use the deform armature.
-2. **Shape Keys or Bone Poses:** Place Landmarks, then Generate 52 Shape Keys, or Generate 52 Bone Poses when the face only has bones. Skip this when the model already has ARKit shape keys. Sections 2 and 3 are folded at first; click their titles.
-3. **Expressions:** choose an expression, move the handles, Save. On a bone face: Show Pose, move the bones, Save Pose. The + button adds expressions beyond the 52, also correctives that follow two channels together.
-4. **Capture:** from a video file, a webcam, the RGB MoCap window, a phone or a Live Link Face CSV.
-5. **Takes:** choose a take, set gain, smoothing, key reduction and channel mapping, then Retarget to Model.
-6. **Control Rig:** animate by hand or fix the capture. Bake Rig to Shape Keys before exporting FBX or glTF.
+2. **Rig:** see above.
+3. **Shape Keys or Bone Poses:** Place Landmarks, then Generate 52 Shape Keys, or Generate 52 Bone Poses when the face only has bones. Skip this when the model already has ARKit shape keys. Sections 3 and 4 are folded at first; click their titles.
+4. **Expressions:** choose an expression, move the handles, Save. On a bone face: Show Pose, move the bones, Save Pose. The + button adds expressions beyond the 52, also correctives that follow two channels together.
+5. **Capture:** from a video file, a webcam, the RGB MoCap window, a phone or a Live Link Face CSV.
+6. **Takes:** choose a take, set gain, smoothing, key reduction and channel mapping, then Retarget to Model.
+7. **Face Controls:** sliders to animate the face by hand or fix the capture. Bake Rig to Shape Keys before exporting FBX or glTF.
 
 The capture page needs Chrome or Edge. The page and the Android app download the MediaPipe face detector (13 MB) once, and the body and hand detectors (14 MB) when Body is first turned on, and then work without internet. Pictures stay on the device; only expression values, joint positions of body and hands and, with Voice on, the sound of recordings are sent to Blender.
 
@@ -36,7 +56,7 @@ The detector alone sees jaw, smile, pucker and blinks well, brows and lips only 
 In a test with the two sample characters acting freely, how well 43 values followed the truth rose from 0.34 to 0.70 (1 is perfect), and false movement fell from 0.07 to 0.02. After the light changed and Neutral was pressed it was 0.56. Mouth corners down, lips pressed, looking down and jaw forward stay the weakest. Real faces were not measured.
 
 ## Body, legs and walking
-Put the phone upright on something steady, at hip to chest height, and stand back until your feet are in the picture. Face the camera, stand straight and press **Neutral**: this tells Face Live how the camera is tilted and where you stand. From then on trunk, hips, legs and feet follow you, and the character walks where you walk. When knees or feet leave the picture, the legs stand still and the trunk no longer bows; shoulders and arms go on. In a selfie only shoulders, arms and hands are captured.
+Put the phone upright on something steady, at hip to chest height, and stand back until your feet are in the picture. Face the camera, stand straight and press **Neutral**: this tells AnimationNoPro how the camera is tilted and where you stand. From then on trunk, hips, legs and feet follow you, and the character walks where you walk. When knees or feet leave the picture, the legs stand still and the trunk no longer bows; shoulders and arms go on. In a selfie only shoulders, arms and hands are captured.
 
 Tested with films of both sample characters, for which the true pose is known, standing 3.3 m away. Mean error in degrees after Neutral:
 
@@ -60,7 +80,9 @@ Phone and computer must be in the same Wi-Fi network.
 
 The camera does not work? Type the address and the code below the QR code. With a USB cable and USB debugging, **Android App (USB)** installs the app, opens it and connects it (needs `adb`).
 
-**Updates:** when the connected Blender, or the project on GitHub, has a newer app, a bar with an **Update** button appears at the top. The button is also under **Settings**. The app downloads the new version and Android asks before it installs it; the first time it also asks to allow installs from Face Live. Pairing and the taught face are kept. Version 1.3 and older have no such button, and 1.4 only sees updates in Blender: install once from the QR code page.
+**Model** page: see which model is captured, use the one selected in Blender (it is rigged first when it has no bones), load a sample character, switch between Mocap and Controls, copy the mocap to the controls, and play any take. It needs add-on 0.11 or later.
+
+**Updates:** when the connected Blender, or the project on GitHub, has a newer app, a bar with an **Update** button appears at the top. The button is also under **Settings**. The app downloads the new version and Android asks before it installs it; the first time it also asks to allow installs from AnimationNoPro. Pairing and the taught face are kept. Version 1.3 and older have no such button, and 1.4 only sees updates in Blender: install once from the QR code page.
 
 To make Blender forget all paired phones, delete `.face_live/phones.json` in your user folder.
 
@@ -83,9 +105,12 @@ blender -b --factory-startup --python-exit-code 1 --python test_extras.py
 blender -b --factory-startup --python-exit-code 1 --python test_phone.py
 blender -b --factory-startup --python-exit-code 1 --python test_samples.py
 blender -b --factory-startup --python-exit-code 1 --python test_update.py
+blender -b --factory-startup --python-exit-code 1 --python test_rig.py
 python android/build.py android-sdk/android-15 android-sdk/android-35
-blender --command extension build --source-dir face_live
+blender --command extension build --source-dir face_live --output-filepath AnimationNoPro-X.Y.Z.zip
 ```
+The folder, the extension and the Android package are still called `face_live` and `app.facelive.mocap`. Do not rename them: Blender and Android would take the next version for another program, and nobody would get updates.
+
 `android/build.py` needs a JDK, and Google's Android build-tools 35 and platform 35 unpacked in `android-sdk/`. It writes `face_live/face_live.apk`; run it after changing `android/`, `face_live/tracker.js`, `face_live/lessons.js` or `face_live/lessons.webp`.
 
 ### Publish an update
@@ -95,7 +120,9 @@ blender --command extension build --source-dir face_live
 4. Commit, push to `main` and publish the zip and the app. The tag is `v` and the version. Add the app also when it did not change: the download link above always leads to the latest release.
 ```
 git push
-gh release create vX.Y.Z face_live-X.Y.Z.zip "face_live/face_live.apk#Face Live app for Android (face_live.apk)" --generate-notes
+cp AnimationNoPro-X.Y.Z.zip face_live-X.Y.Z.zip
+cp face_live/face_live.apk AnimationNoPro.apk
+gh release create vX.Y.Z AnimationNoPro-X.Y.Z.zip AnimationNoPro.apk "face_live-X.Y.Z.zip#Only for the Update button of version 0.10 and older" --generate-notes
 ```
 Phones are offered the app as soon as `face_live/face_live.apk` and `face_live/face_live.json` are on `main`, or when they connect to a Blender with the new add-on. Blender offers the add-on as soon as the release is there. The project must be public for both.
 
