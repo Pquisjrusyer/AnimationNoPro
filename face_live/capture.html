@@ -70,7 +70,7 @@ function tick() {
   }
   busy = true;  // one request at a time: a slow link drops frames instead of adding delay
   post(frame)
-    .then(() => { sent++; sentTotal++; say(fileMode ? "Preview. Move to a relaxed face, press Set neutral, then Process whole video." : `Sending: ${fps} frames per second`); })
+    .then(() => { sent++; sentTotal++; say(fileMode ? "Preview. Move to a relaxed face, press Set neutral, then Process whole video." + fitted() : `Sending: ${fps} frames per second`); })
     .catch(() => say("Lost the connection to Blender. Start Live again and reopen this page."))
     .finally(() => { busy = false; });
 }
@@ -78,6 +78,7 @@ function tick() {
 new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 15)"]))).onmessage = tick;
 setInterval(() => { fps = sent; sent = 0; }, 1000);
 
+const fitted = () => tracker.fit.who && ` Fit of ${tracker.fit.who}.`;  // a video may show someone else
 let opened = false, failure = "";
 const buttons = ["camera", "file", "window"];
 async function open(getSource, isFile) {
@@ -129,8 +130,8 @@ async function processVideo() {
       if (i % 5 === 1) say(`Processing ${i}/${total} frames, face found in ${found}...`);
       if (i % 24 === 1) report("running", `${i}/${total} frames, face found in ${found}`);
     });
-    say(`Done: face found in ${found}/${total} frames. The result is in Blender.`);
-    report("done", `Face found in ${found} of ${total} frames`);
+    say(`Done: face found in ${found}/${total} frames. The result is in Blender.` + fitted());
+    report("done", `Face found in ${found} of ${total} frames.` + fitted());
   } catch (error) {
     say("Error: " + error.message);
     report("error", error.message);

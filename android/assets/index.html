@@ -80,7 +80,7 @@
   #lessons { position: absolute; inset: auto 12px 12px; max-height: calc(100% - 24px); background: var(--card); border-radius: 18px; padding: 16px; z-index: 1; }
   #fit { position: absolute; inset: 0; background: var(--card); padding: 12px 16px; z-index: 2; }
   #fit button { min-height: 44px; padding: 0 8px; }
-  #lessons button:not(.main), #fit button:not(.main) { background: var(--line); } main:has(#lessons:not([hidden])) #meters { display: none; }
+  #lessons button:not(.main), #fit button:not(.main) { background: var(--line); } #fit .who button { width: auto; } main:has(#lessons:not([hidden])) #meters { display: none; }
   @media (orientation: landscape) and (max-height: 500px) {
     nav button { flex-direction: row; min-height: 44px; } #settings, #model { bottom: 45px; }
     #live { position: absolute; right: 0; top: 0; bottom: 45px; flex-direction: column; background: #0006; z-index: 1; }
@@ -642,6 +642,7 @@ $("fitting").onclick = () => {
 $("teach").onclick = $("teachfile").onclick = () => { fitting.stop(); lessons.show(); $("lessons").hidden = false; };
 
 // --- video files
+const fitted = () => tracker.fit.who && ` Fit of ${tracker.fit.who}.`;  // a video may show someone else
 $("picker").onchange = async () => {
   const file = $("picker").files[0];
   $("picker").value = "";
@@ -660,7 +661,7 @@ $("picker").onchange = async () => {
     $("seek").max = video.duration; $("seek").value = 0;
     $("player").hidden = false; still = -1;
     await tracker.load(note);
-    note("Move to a relaxed face and set neutral, then process.");
+    note("Move to a relaxed face and set neutral, then process." + fitted());
   } catch (error) { note(error.message); }
 };
 $("seek").oninput = () => { video.currentTime = +$("seek").value; };
@@ -672,7 +673,7 @@ $("process").onclick = async () => {
   $("still").disabled = $("teachfile").disabled = $("picker").disabled = true;
   try {
     const { found, total } = await tracker.process(rate, send, (i, all) => { $("done").value = i / all; note(`${i} of ${all} frames`); });
-    note(`Done: face found in ${found} of ${total} frames. The take is in Blender.`);
+    note(`Done: face found in ${found} of ${total} frames. The take is in Blender.` + fitted());
   } catch (error) { note(error.message); }
   $("process").textContent = "Process video"; $("done").hidden = true; $("seek").hidden = false;
   $("still").disabled = $("teachfile").disabled = $("picker").disabled = false;

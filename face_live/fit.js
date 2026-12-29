@@ -21,7 +21,8 @@ const PARTS = [  // closed: the line around it ends where it began
   { name: "jaw", points: [172, 152, 397] }, { name: "left ear", points: [454] }, { name: "right ear", points: [234] },
   { name: "forehead", points: [10] },
 ];
-const IDS = Object.keys(SHAPE).map(Number), STORE = "faceLiveFit";
+const IDS = Object.keys(SHAPE).map(Number);
+const STORE = "faceLiveFit", PEOPLE = "faceLivePeople";  // the fit of the camera without a name, and those with one
 const LENS = Math.tan(31.5 * Math.PI / 180);  // of the camera MediaPipe computes the head matrix for
 const REACH = 2, FAR = 6;                     // cm: how wide a move spreads, and the longest one
 const CELLS = 24;                             // the picture is bent on a grid
@@ -29,8 +30,20 @@ const CELLS = 24;                             // the picture is bent on a grid
 const near = (x, y) => { const a = Math.hypot(x, y) / REACH; return (1 + a) * Math.exp(-a); };
 const depth = (x, y) => Math.max(5.2 - .12 * x * x - .01 * y * y, -3);  // of the usual face, roughly
 
+const usable = moves => Object.values(moves).every(v => v.length === 2 && v.every(Number.isFinite));
+
+// {list: Map of name -> moves, camera, video: who was chosen there last}
+function people() {
+  try {
+    const { list, camera, video } = JSON.parse(localStorage[PEOPLE]);
+    return { list: new Map(list.filter(([name, moves]) => typeof name === "string" && usable(moves))), camera, video };
+  } catch { return { list: new Map(), camera: "", video: "" }; }  // nobody saved yet, or damaged
+}
+const remember = all => { localStorage[PEOPLE] = JSON.stringify({ ...all, list: [...all.list] }); };
+
 export class Fit {
-  constructor() { this.pose = null; this.set({}); }
+  // use: "camera" or "video". The camera shows the user, a video may show anyone.
+  constructor(use = "camera") { Object.assign(this, { use, who: "", pose: null }); this.set({}); }
 
   // moves: {point: [right, up]} in cm of the usual face
   set(moves) {
@@ -41,14 +54,41 @@ export class Fit {
     this.pull = solve(alike, IDS.map((_, i) => i), [0, 1].map(k => i => moves[IDS[i]]?.[k] ?? 0));
   }
 
-  load() {
-    try {
+  load() { this.choose(people()[this.use]); }
+
+  // Take the fit of a person. Without a name: what the camera had before, nothing for a video.
+  choose(who) {
+    const all = people();
+    this.who = all.list.has(who) ? who : "";
+    let moves = all.list.get(who) ?? {};
+    if (!this.who && this.use === "camera") try {
       const found = JSON.parse(localStorage[STORE] ?? "{}");
-      if (Object.values(found).every(v => v.length === 2 && v.every(Number.isFinite))) this.set(found);
+      if (usable(found)) moves = found;
     } catch { /* damaged: no fit */ }
+    this.set(moves);
+    if (all[this.use] !== this.who) remember({ ...all, [this.use]: this.who });
   }
 
-  save() { localStorage[STORE] = JSON.stringify(this.moves); }
+  // Under a name, or for this camera when there is none
+  save(who = "") {
+    if (!who) { if (this.use === "camera") localStorage[STORE] = JSON.stringify(this.moves); return; }
+    const all = people();
+    all.list.set(who, this.moves);
+    remember({ ...all, [this.use]: this.who = who });
+  }
+
+  // Differs from what is kept for this person
+  get unsaved() {
+    const kept = people().list.get(this.who);
+    return !!kept && JSON.stringify(kept) !== JSON.stringify(this.moves);
+  }
+
+  forget() {
+    const all = people();
+    all.list.delete(this.who);
+    remember(all);
+    this.choose("");
+  }
 
   // Where a place of the usual face is in the picture
   place([x, y, z], { m, middle, focal } = this.pose) {
@@ -162,6 +202,9 @@ function drawBent(patch, spots) {
 
 const STYLE = `
 .fit { display: grid; gap: 10px; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.fit .who { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fit .who strong { flex: 1 1 200px; } .fit .who button { flex: none; padding: 0 14px; }
+.fit .who select, .fit .who input { flex: 1 1 110px; min-width: 0; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: #3a404b; color: #fff; font: inherit; user-select: text; }
 .fit p { margin: 0; opacity: .75; font-size: 14px; min-height: 60px; }
 .fit canvas { position: static; display: block; width: 100%; height: 100%; min-height: 0; border-radius: 10px; background: #000; touch-action: none; cursor: move; }
 .fit .foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
@@ -172,7 +215,11 @@ export function fitSheet(box, tracker, closed) {
   const make = (tag, parent, text = "", name = "") => { const e = document.createElement(tag); e.textContent = text; e.className = name; parent.append(e); return e; };
   make("style", document.head, STYLE);
   box.classList.add("fit"); box.hidden = true;
-  make("strong", box, "Fit the tracking to the face");
+  const top = make("div", box, "", "who");
+  make("strong", top, "Fit the tracking to the face");
+  const list = make("select", top), name = make("input", top), save = make("button", top, "Save"), remove = make("button", top);
+  list.setAttribute("aria-label", "Person"); name.setAttribute("aria-label", "Name of the new person");
+  name.placeholder = "Name"; name.maxLength = 40;
   const hint = make("p", box), canvas = make("canvas", box), foot = make("div", box, "", "foot"), pen = canvas.getContext("2d");
   const auto = make("button", foot, "Automatic", "main"), dots = make("button", foot, "Move single dots");
   const again = make("button", foot, "New picture"), clear = make("button", foot, "Start over"), close = make("button", foot, "Done");
@@ -181,6 +228,40 @@ export function fitSheet(box, tracker, closed) {
   canvas.setAttribute("aria-label", "Your face with the form. Enter goes to the next part, the arrow keys move it.");
   let still = null, back = null, area = null, looks = 0, chosen = null, grip = null, changed = false;
   const HELP = "The blue points are what is tracked. Press Automatic, then drag every orange part that is still off to its place on the face.";
+
+  // --- people. The values in the list: "" nobody, "+" a new one, "=" and a name.
+  function showPeople(adding = false) {
+    const { who, use } = tracker.fit;
+    list.replaceChildren(...[["", use === "camera" ? "This device" : "Nobody"], ...[...people().list.keys()].sort().map(n => ["=" + n, n]), ["+", "Save for a new person..."]]
+      .map(([value, text]) => new Option(text, value)));
+    list.value = adding ? "+" : who && "=" + who;
+    name.hidden = !adding; name.value = "";
+    save.hidden = !adding && !who; save.classList.toggle("main", adding || tracker.fit.unsaved);
+    remove.hidden = adding || !who; remove.textContent = "Delete";
+    if (adding) name.focus();
+  }
+  function edited() { looks = 4; changed = true; save.classList.add("main"); }  // a name being typed stays
+  list.onchange = () => {
+    if (list.value === "+") return showPeople(true);
+    tracker.fit.choose(list.value.slice(1));
+    looks = 6; changed = true; chosen = null; showPeople();
+    hint.textContent = tracker.fit.who ? `The fit of ${tracker.fit.who} is used now, also the next time.` : HELP;
+  };
+  save.onclick = () => {
+    const { fit } = tracker, adding = !name.hidden, who = adding ? name.value.trim() : fit.who;
+    if (!who) { hint.textContent = "Type a name first."; return name.focus(); }
+    if (adding && people().list.has(who)) { hint.textContent = `${who} is already saved. Choose ${who} in the list to change that fit.`; return; }
+    if (!fit.pull) { hint.textContent = "There is no fit yet. Press Automatic or drag a part first."; return; }
+    fit.save(who); showPeople();
+    hint.textContent = `Saved for ${who}. It is used again for the ${fit.use === "camera" ? "camera" : "next videos"} until you choose someone else.`;
+  };
+  name.onkeydown = e => { if (e.key === "Enter") save.onclick(); };
+  remove.onclick = () => {
+    if (remove.textContent === "Delete") { remove.textContent = "Really delete?"; return; }
+    const { who } = tracker.fit;
+    tracker.fit.forget(); looks = 6; changed = true; chosen = null; showPeople();
+    hint.textContent = `The fit of ${who} is deleted.`;
+  };
 
   // Work on one picture that does not move, in place of the video
   function take() {
@@ -236,9 +317,9 @@ export function fitSheet(box, tracker, closed) {
       const now = fit.find([px + dx, py + dy], z, from.pose);
       moves[i] = [limit(now[0] - x), limit(now[1] - y)];
     }
-    fit.set(moves); looks = 4; changed = true;
+    fit.set(moves); edited();
   }
-  const keep = () => { if (tracker.fit === tracker.myFit) tracker.fit.save(); };
+  const keep = () => { if (!tracker.fit.who) tracker.fit.save(); };  // the one of a person only changes with Save
   const start = () => ({ moves: tracker.fit.moves, pose: area.pose });
   const tell = () => { hint.textContent = `${chosen.part.name[0].toUpperCase()}${chosen.part.name.slice(1)}. ${single() ? "Only this dot moves." : "Moves as a whole. For another form press Move single dots."}`; };
 
@@ -270,9 +351,9 @@ export function fitSheet(box, tracker, closed) {
     for (let i = 0; i < 6; i++) tracker.detect(33);
     if (!tracker.fit.pose) { tracker.fit.pose = area.pose; tracker.crop = area.crop; hint.textContent = "The face was not recognized. Drag the parts to their places."; return; }
     tracker.fit.toward(tracker.points);
-    looks = 4; changed = true; chosen = null; hint.textContent = "Fitted. Drag what is still off, or press Done."; keep();
+    edited(); chosen = null; hint.textContent = "Fitted. Drag what is still off, or press Done."; keep();
   };
-  clear.onclick = () => { tracker.fit.set({}); looks = 6; changed = true; chosen = null; hint.textContent = HELP; keep(); };
+  clear.onclick = () => { tracker.fit.set({}); edited(); chosen = null; hint.textContent = HELP; keep(); };
   again.onclick = take;
 
   function stop() {
@@ -280,14 +361,16 @@ export function fitSheet(box, tracker, closed) {
     Object.assign(tracker, { video: back.video, body: back.body, crop: tracker.box, retries: 0, frozen: false });
     tracker.fit.pose = null;
     back = still = area = grip = null; box.hidden = true;
-    closed(changed && tracker.learner.model ? "The face was taught before this fit. Teach it again." : "");
+    const { who, unsaved } = tracker.fit;
+    closed([unsaved && `The new fit is not saved for ${who}. Open it again and press Save to keep it.`,
+      changed && tracker.learner.model && "The face was taught before this fit. Teach it again."].filter(Boolean).join(" "));
   }
   close.onclick = stop;
   function show() {
     if (back) return;
     back = { video: tracker.video, body: tracker.body };
     Object.assign(tracker, { body: false, limbs: null, frozen: true });
-    box.hidden = false; changed = false;
+    box.hidden = false; changed = false; showPeople();
     take(); look();
   }
   return { show, stop };

@@ -172,10 +172,11 @@ export class Tracker {
     return used.size ? out : undefined;
   }
 
-  // The camera shows the user. A video may show anyone, so it starts with nothing learned.
+  // The camera shows the user. A video may show anyone, so it starts with nothing learned, and with the fit of a person only when one was chosen.
   open(isFile) {
     this.learner = isFile ? new Learner() : this.mine;
-    this.fit = isFile ? new Fit() : this.myFit;
+    this.fit = isFile ? new Fit("video") : this.myFit;
+    this.fit.load();  // a person may have been changed or deleted in the other place
   }
 
   // Watch one lesson: the next seconds of the camera, or the pictures around this moment of a video. Returns whether a face was seen.

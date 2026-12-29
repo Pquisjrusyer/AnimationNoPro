@@ -68,9 +68,10 @@ The detector expects a usual face. When yours is different and is tracked wrong,
 1. Look straight into the camera with a relaxed face and open it. The picture stands still, **New picture** takes another one.
 2. Press **Automatic**. The orange form goes to where the detector sees eyes, brows, nose, mouth, jaw, ears and forehead. This alone helps most of the time.
 3. Drag every part that is still off onto your face. To skew a part, press **Move single dots** and pull its dots one by one. The blue points show at once what is tracked now.
-4. Press **Done**, then **Neutral**. When you taught your face before, teach it again.
+4. To use the fit again for the same person, choose **Save for a new person...** in the list at the top, type a name and press **Save**.
+5. Press **Done**, then **Neutral**. When you taught your face before, teach it again.
 
-The device remembers the fit of its user. A video starts without one, because it may show anyone: move to a relaxed face, then fit. **Start over** removes the fit.
+**People.** Choose a name in the list and that fit is used from then on. The camera and the videos each remember who was chosen last: after a film of Ann the next film also starts with the fit of Ann, and the page says so. Choose **Nobody** when the next film shows someone else. The fit of a person only changes when you press **Save**. Without a name, the device remembers one fit for its camera, and a video starts with none: move to a relaxed face, then fit. **Start over** removes the fit. Names and fits stay on the device: the phone and the computer each have their own list.
 
 Tested with pictures of both sample characters whose eyes, nose or mouth were moved and resized in 7 ways, showing 7 known expressions: the right values rose from 0.45 to 0.65 of the full expression with Automatic, false ones fell a little, and different faces gave more similar values. Real faces were not measured. Each frame takes about 2 ms longer on a computer.
 

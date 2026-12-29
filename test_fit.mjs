@@ -32,4 +32,30 @@ for (const bad of ["{", "[1]", '{"61":[1]}', '{"61":[null,1]}', "null"]) {
   const other = new Fit(); other.load();
   assert.equal(other.pull, null, bad);
 }
+
+// Fits of people: kept by name, the camera and the videos remember who was chosen
+for (const key of Object.keys(store)) delete store[key];
+fit.save();                                          // the camera, without a name
+const film = new Fit("video"); film.load();
+assert.equal(film.pull, null, "a video begins without a fit");
+film.set({ 61: [1, 2] }); film.save();
+assert.deepEqual(JSON.parse(store.faceLiveFit), fit.moves, "a fit of a video without a name is not kept");
+film.save("Ann"); film.set({ 61: [3, 4] }); film.save("__proto__");
+const next = new Fit("video"); next.load();
+assert.equal(next.who, "__proto__"); assert.deepEqual(next.moves, { 61: [3, 4] });
+next.choose("Ann"); assert(!next.unsaved);
+next.set({ 61: [9, 9] }); assert(next.unsaved);      // changed, not saved
+const later = new Fit("video"); later.load();
+assert.equal(later.who, "Ann"); assert.deepEqual(later.moves, { 61: [1, 2] });
+const lens = new Fit(); lens.load();
+assert.equal(lens.who, ""); assert.deepEqual(lens.moves, fit.moves, "the camera has its own choice");
+lens.choose("Ann"); lens.choose("");
+assert.deepEqual(lens.moves, fit.moves, "the fit without a name comes back");
+later.forget();
+assert.equal(later.pull, null); next.load(); assert.equal(next.who, ""); lens.choose("Ann"); assert.equal(lens.who, "");
+for (const bad of ["{", "null", '{"list":[["Ben",{"61":[1]}]],"video":"Ben"}', '{"list":3}']) {
+  store.faceLivePeople = bad;
+  const other = new Fit("video"); other.load();
+  assert(other.pull === null && !other.who, bad);
+}
 console.log("FIT_OK");
